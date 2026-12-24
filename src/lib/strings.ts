@@ -621,7 +621,7 @@ export const NEW_ITEMS = {
   quantityLabel: (name: string) => `How many ${name} you have now`,
   defaultMinQty: '10',
   add: 'Add to stock',
-  addLabel: (name: string) => `Add ${name} to stock`,
+  addLabel: (name: string) => `Add to stock: ${name}`,
   added: (name: string) => `${name} is now in stock.`,
   addedNext: 'Choose its shelf under “Where it is kept”.',
   needPrice: 'Enter a price above zero.',
@@ -692,7 +692,8 @@ export const LOCATIONS = {
   rename: (name: string) => `Rename ${name}`,
   expand: (name: string) => `Open ${name}`,
   collapse: (name: string) => `Close ${name}`,
-  open: (name: string) => `Open ${name}`,
+  /** Heard, not seen, in front of a godam's or a rack's own text. */
+  openPrefix: 'Open',
 
   // --- drilling in and back out ------------------------------------------------
   /** The trail reads the way the shop is walked, outermost first. */
@@ -804,7 +805,9 @@ export const LOCATIONS = {
   awaitingCount: (count: number) =>
     `${count} item${count === 1 ? '' : 's'} entered while billing`,
   /** Opens the picker that walks godam → rack → shelf for one waiting item. */
-  giveAddress: (name: string) => `Choose where ${name} is kept`,
+  giveAddressButton: 'Choose a shelf',
+  /** Starts with the words on the button, so saying what you see presses it. */
+  giveAddress: (name: string) => `Choose a shelf for ${name}`,
   giveAddressTitle: 'Where is this item kept?',
   giveAddressHint: 'Pick the godam, then the rack, then the shelf.',
   pickGodam: 'Godam',

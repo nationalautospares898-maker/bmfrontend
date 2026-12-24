@@ -92,6 +92,41 @@ const PRODUCT = {
   match: { kind: 'sku_prefix', score: 80 },
 };
 
+/** One place in the godam > rack > shelf tree, in the shape of `LocationOut`. */
+function place(
+  id: string,
+  kind: 'godam' | 'rack' | 'shelf',
+  parentId: string | null,
+  name: string,
+  counts: { child_count: number; item_count: number },
+) {
+  return {
+    id,
+    kind,
+    parent_id: parentId,
+    name,
+    sequence_no: 1,
+    row_no: kind === 'shelf' ? 1 : null,
+    column_no: kind === 'shelf' ? 1 : null,
+    note: kind === 'godam' ? 'Behind the workshop' : null,
+    ...counts,
+  };
+}
+
+/** A part as the locations screen lists it, in the shape of `PlacedProductOut`. */
+function placed(productId: string, name: string, placementCount: number) {
+  return {
+    product_id: productId,
+    name,
+    sku: null,
+    stock_quantity: '4.000',
+    reorder_level: '10.000',
+    placement_count: placementCount,
+  };
+}
+
+const ONE_PAGE = { next_cursor: null, has_more: false, limit: 200 };
+
 const INVOICE_ROW = {
   id: 'inv-1',
   issued_at: '2026-10-30T10:15:00Z',
@@ -192,6 +227,57 @@ export async function stubApi(
   );
   await page.route(`${API}/inventory/movements**`, (route) =>
     json(route, { items: [], as_of: '2026-10-30T10:00:00Z' }),
+  );
+  // Inventory opens on "Where it is kept", which needs all three of these before it stops
+  // saying "Loading". Left unstubbed they were answered by whatever happened to be on
+  // port 8000: the suite passed on a developer's machine and failed on CI.
+  await page.route(`${API}/locations`, (route) =>
+    json(route, {
+      items: [
+        place('g1', 'godam', null, 'Godam 1', { child_count: 1, item_count: 1 }),
+        place('r1', 'rack', 'g1', 'Rack 1', { child_count: 1, item_count: 1 }),
+        place('s1', 'shelf', 'r1', 'R1S1', { child_count: 0, item_count: 1 }),
+      ],
+    }),
+  );
+  await page.route(`${API}/locations/*/items`, (route) =>
+    json(route, { items: [placed('p1', 'Tie Rod End Bolero', 1)], page: ONE_PAGE }),
+  );
+  await page.route(`${API}/locations/unplaced`, (route) =>
+    json(route, { items: [placed('p2', 'Brake Pad Alto', 0)], page: ONE_PAGE }),
+  );
+  await page.route(`${API}/locations/awaiting-placement`, (route) =>
+    json(route, { items: [placed('p3', 'Clutch Wire Ace', 0)], page: ONE_PAGE }),
+  );
+  await page.route(`${API}/inventory/new-items`, (route) =>
+    json(route, {
+      items: [
+        {
+          product_id: 'p3',
+          name: 'Clutch Wire Ace',
+          selling_price: '250.0000',
+          quantity_sold: '2.000',
+          quantity: '0.000',
+        },
+      ],
+      as_of: '2026-10-30T10:00:00Z',
+    }),
+  );
+  await page.route(`${API}/products/deleted`, (route) =>
+    json(route, {
+      items: [
+        {
+          product_id: 'p4',
+          name: 'Old Horn 12V',
+          sku: null,
+          default_selling_price: '300.0000',
+          quantity: '1.000',
+          deleted_at: '2026-10-28T10:00:00Z',
+          days_left: 8,
+        },
+      ],
+      recovery_days: 10,
+    }),
   );
   await page.route(`${API}/suppliers`, (route) =>
     json(route, { items: [{ id: 's1', name: 'Sri Balaji Auto Parts', phone: null }] }),

@@ -464,19 +464,21 @@ function GodamFolders({
           <button
             type="button"
             onClick={() => onOpen(node.location.id)}
-            aria-label={LOCATIONS.open(node.location.name)}
             className="flex items-center justify-between gap-3 px-4 pt-4 pb-3 text-left after:absolute after:inset-0 after:content-['']"
           >
+            {/* Spoken first, then everything the card shows. An `aria-label` here would
+                replace the counts, so a screen reader would never hear them. */}
+            <span className="sr-only">{LOCATIONS.openPrefix}</span>{' '}
             <span className="min-w-0">
               <span className="block truncate text-base font-semibold text-[#232852]">
                 {node.location.name}
-              </span>
+              </span>{' '}
               <span className="mt-1 block text-xs text-slate-600">
                 {LOCATIONS.rackCount(node.racks.length)} ·{' '}
                 {LOCATIONS.itemCount(node.location.item_count)}
               </span>
             </span>
-            {/* Decorative: the accessible name already says "Open …", so a screen
+            {/* Decorative: the button already says "Open …", so a screen
                 reader announcing a stray chevron would only add noise. */}
             <span aria-hidden="true" className="text-xl leading-none text-slate-400">
               ›
@@ -571,16 +573,16 @@ function RackBoxes({
                 <button
                   type="button"
                   onClick={() => onOpen(node.location.id)}
-                  aria-label={LOCATIONS.open(node.location.name)}
                   className="flex items-center gap-3 px-4 pt-4 pb-3 text-left after:absolute after:inset-0 after:content-['']"
                 >
+                  <span className="sr-only">{LOCATIONS.openPrefix}</span>{' '}
                   <span className="shrink-0 rounded bg-slate-100 px-2 py-1 text-sm font-semibold text-[#232852]">
                     {LOCATIONS.rackCode(node.location.sequence_no)}
-                  </span>
+                  </span>{' '}
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-base font-semibold text-[#232852]">
                       {node.location.name}
-                    </span>
+                    </span>{' '}
                     <span className="block text-xs text-slate-600">
                       {LOCATIONS.shelfCount(node.shelves.length)} ·{' '}
                       {LOCATIONS.itemCount(node.location.item_count)}

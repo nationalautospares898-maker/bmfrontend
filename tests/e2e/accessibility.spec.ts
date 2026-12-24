@@ -192,6 +192,36 @@ test('the stock list, with a price being edited, has no serious or critical viol
   expect(serious, describe(serious)).toEqual([]);
 });
 
+test('every level and list inside Inventory has no serious or critical violation', async ({
+  page,
+}) => {
+  await stubApi(page, OWNER_PERMISSIONS);
+  await openApp(page);
+  await page.getByRole('button', { name: 'Inventory', exact: true }).click();
+
+  const check = async (where: string): Promise<void> => {
+    // Only the spinner: New items keeps an empty `status` region for its own messages.
+    await expect(page.getByRole('status').filter({ hasText: 'Loading' })).toHaveCount(0);
+    const serious = blocking(await analyse(page));
+    expect(serious, `on ${where}:${describe(serious)}`).toEqual([]);
+  };
+
+  await page.getByRole('button', { name: /^Open Godam 1/ }).click();
+  await check('the racks of a godam');
+  await page.getByRole('button', { name: /^Open R1 Rack 1/ }).click();
+  await check('the shelves of a rack');
+  await page.getByRole('button', { name: /^R1S1/ }).click();
+  await expect(page.getByText('Tie Rod End Bolero').first()).toBeVisible();
+  await check('an open shelf');
+
+  await page.getByRole('tab', { name: /^New items/ }).click();
+  await expect(page.getByText('Clutch Wire Ace').first()).toBeVisible();
+  await check('New items');
+  await page.getByRole('tab', { name: /^Deleted items/ }).click();
+  await expect(page.getByText('Old Horn 12V').first()).toBeVisible();
+  await check('Deleted items');
+});
+
 test.describe('colour contrast is genuinely evaluated, not skipped', () => {
   test('the contrast rule runs and reports a real result on the billing screen', async ({
     page,

@@ -142,14 +142,14 @@ beforeEach(() => {
 
 /** The first level: godams as folders. */
 async function loaded(): Promise<void> {
-  await screen.findByRole('button', { name: 'Open Godam 1' });
+  await screen.findByRole('button', { name: /^Open Godam 1 / });
 }
 
 /** Drill in to the shelves of `Rack 1`. */
 async function openRack(user: ReturnType<typeof userEvent.setup>): Promise<void> {
   await loaded();
-  await user.click(screen.getByRole('button', { name: 'Open Godam 1' }));
-  await user.click(await screen.findByRole('button', { name: 'Open Rack 1' }));
+  await user.click(screen.getByRole('button', { name: /^Open Godam 1 / }));
+  await user.click(await screen.findByRole('button', { name: /^Open R1 Rack 1 / }));
   // By role, not by text: the stack's label is the same sentence as its heading.
   await screen.findByRole('heading', { name: 'Shelves on Rack 1' });
 }
@@ -166,10 +166,12 @@ describe('drilling in', () => {
     render(<LocationsView canEdit online />);
     await loaded();
 
-    expect(screen.queryByRole('button', { name: 'Open Rack 1' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Open Godam 1' }));
     expect(
-      await screen.findByRole('button', { name: 'Open Rack 1' }),
+      screen.queryByRole('button', { name: /^Open R1 Rack 1 / }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^Open Godam 1 / }));
+    expect(
+      await screen.findByRole('button', { name: /^Open R1 Rack 1 / }),
     ).toBeInTheDocument();
   });
 
@@ -183,8 +185,8 @@ describe('drilling in', () => {
     render(<LocationsView canEdit online />);
     await loaded();
 
-    await user.click(screen.getByRole('button', { name: 'Open Godam 1' }));
-    const box = await screen.findByRole('button', { name: 'Open Fast movers' });
+    await user.click(screen.getByRole('button', { name: /^Open Godam 1 / }));
+    const box = await screen.findByRole('button', { name: /^Open R1 Fast movers / });
     expect(box).toHaveTextContent('R1');
     expect(
       screen.getByRole('button', { name: 'Rename Fast movers' }),
@@ -196,7 +198,7 @@ describe('drilling in', () => {
     render(<LocationsView canEdit online />);
     await loaded();
 
-    await user.click(screen.getByRole('button', { name: 'Open Godam 1' }));
+    await user.click(screen.getByRole('button', { name: /^Open Godam 1 / }));
     await user.click(await screen.findByRole('button', { name: /^R1S1/ }));
     expect(await screen.findByText('Godam 1 › Rack 1 › R1S1')).toBeInTheDocument();
   });
@@ -243,7 +245,7 @@ describe('drilling in', () => {
 
     await user.click(screen.getByRole('button', { name: 'All godams' }));
     expect(
-      await screen.findByRole('button', { name: 'Open Godam 1' }),
+      await screen.findByRole('button', { name: /^Open Godam 1 / }),
     ).toBeInTheDocument();
   });
 
@@ -278,7 +280,7 @@ describe('pointing at a shelf', () => {
 
   async function shelfInBox(user: ReturnType<typeof userEvent.setup>) {
     await loaded();
-    await user.click(screen.getByRole('button', { name: 'Open Godam 1' }));
+    await user.click(screen.getByRole('button', { name: /^Open Godam 1 / }));
     return screen.findByRole('button', { name: /^R1S1/ });
   }
 
@@ -319,7 +321,7 @@ describe('pointing at a shelf', () => {
     const shelf = await shelfInBox(user);
 
     // Tab order: … the rack itself, then the shelves in its box.
-    screen.getByRole('button', { name: 'Open Rack 1' }).focus();
+    screen.getByRole('button', { name: /^Open R1 Rack 1 / }).focus();
     await user.tab();
     expect(shelf).toHaveFocus();
     expect(await screen.findByRole('tooltip')).toBeInTheDocument();
@@ -392,7 +394,7 @@ describe('adding a place', () => {
     render(<LocationsView canEdit online />);
     await loaded();
 
-    await user.click(screen.getByRole('button', { name: 'Open Godam 1' }));
+    await user.click(screen.getByRole('button', { name: /^Open Godam 1 / }));
     await user.click(
       await screen.findByRole('button', { name: 'Add a rack to Godam 1' }),
     );
@@ -556,7 +558,7 @@ describe('items entered while billing', () => {
     render(<LocationsView canEdit online />);
 
     await user.click(
-      await screen.findByRole('button', { name: 'Choose where Axel packing is kept' }),
+      await screen.findByRole('button', { name: 'Choose a shelf for Axel packing' }),
     );
     await user.selectOptions(await screen.findByLabelText('Godam'), 'g1');
     await user.selectOptions(screen.getByLabelText('Rack'), 'r1');
@@ -574,7 +576,7 @@ describe('items entered while billing', () => {
     render(<LocationsView canEdit online />);
 
     await user.click(
-      await screen.findByRole('button', { name: 'Choose where Axel packing is kept' }),
+      await screen.findByRole('button', { name: 'Choose a shelf for Axel packing' }),
     );
     expect(
       await screen.findByText(/Add a godam, a rack and a shelf first/),

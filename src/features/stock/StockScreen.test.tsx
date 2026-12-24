@@ -770,7 +770,7 @@ describe('new items created while billing (owner request, 2026-12-23)', () => {
     const table = within(await openNewItems(user, 2));
 
     await user.type(table.getByLabelText('How many Gear Lever you have now'), '20');
-    await user.click(table.getByRole('button', { name: 'Add Gear Lever to stock' }));
+    await user.click(table.getByRole('button', { name: 'Add to stock: Gear Lever' }));
 
     expect(await screen.findByText('Gear Lever is now in stock.')).toBeInTheDocument();
     expect(addNewItemToStock).toHaveBeenCalledTimes(1);
@@ -790,7 +790,7 @@ describe('new items created while billing (owner request, 2026-12-23)', () => {
     const user = userEvent.setup();
     renderScreen();
     const table = within(await openNewItems(user, 1));
-    const add = table.getByRole('button', { name: 'Add Horn Relay to stock' });
+    const add = table.getByRole('button', { name: 'Add to stock: Horn Relay' });
 
     await user.click(add);
     expect(screen.getByRole('alert')).toHaveTextContent('Enter a price above zero.');
