@@ -104,7 +104,7 @@ export interface BillingCounterProps {
   /** `inventory.oversell.override`. Cashiers do not receive it by default. */
   canOverrideOversell?: boolean | undefined;
   /**
-   * `catalog.write`. Gates "Add New Item to Stock" in the Item cell.
+   * `catalog.write`. Gates adding a brand-new item from the Item cell.
    *
    * Offered rather than hidden-and-failing: the server refuses `POST /products` without
    * it, and a button that is sometimes a 403 is worse than no button — the same rule the

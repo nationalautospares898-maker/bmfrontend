@@ -206,7 +206,7 @@ async function sell(
 async function openReport(page: Page): Promise<void> {
   await page
     .getByRole('navigation', { name: 'Sections' })
-    .getByRole('button', { name: 'Stock', exact: true })
+    .getByRole('button', { name: 'Inventory', exact: true })
     .click();
   await expect(page.getByRole('button', { name: 'Stock Movement Report' })).toBeVisible();
   await page.getByRole('button', { name: 'Stock Movement Report' }).click();
@@ -595,7 +595,7 @@ test.describe('C. the Stock screen still works', () => {
 
     await page
       .getByRole('navigation', { name: 'Sections' })
-      .getByRole('button', { name: 'Stock', exact: true })
+      .getByRole('button', { name: 'Inventory', exact: true })
       .click();
     await page.getByLabel(/Find an item/).fill(product.name);
 

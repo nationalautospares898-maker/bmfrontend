@@ -85,6 +85,22 @@ export function tryParseMoney(raw: string): Decimal | null {
 
 export const ZERO = new Decimal(0);
 
+/**
+ * How many more of one product an edited bill takes than it did before.
+ *
+ * An edit moves only the difference, so this — not the row's whole quantity — is what a
+ * brand-new item needs to have on record. Zero when the bill takes the same or fewer.
+ */
+export function quantityIncrease(
+  before: readonly string[],
+  after: readonly string[],
+): Decimal {
+  const sum = (values: readonly string[]) =>
+    values.reduce((total, value) => total.plus(parseMoney(value)), ZERO);
+  const increase = sum(after).minus(sum(before));
+  return increase.gt(ZERO) ? increase : ZERO;
+}
+
 export function isIntegral(value: Decimal): boolean {
   return value.eq(value.toDecimalPlaces(0));
 }

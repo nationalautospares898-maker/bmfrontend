@@ -481,7 +481,7 @@ test.describe('notifications: a real browser against a real backend', () => {
     }
 
     // The navigation sections the owner asked for, reachable as before.
-    for (const section of ['Stock', 'Customers', 'Orders', 'Credit Bills']) {
+    for (const section of ['Inventory', 'Customers', 'Orders', 'Credit Bills']) {
       await page.getByRole('button', { name: section, exact: true }).click();
       await expect(
         page.getByRole('button', { name: section, exact: true }),

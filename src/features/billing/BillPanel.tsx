@@ -79,6 +79,7 @@ import { canFinalize, draftTotal, useBillingStore } from './draftStore';
 import { BillGrid } from './BillGrid';
 import { MechanicPicker } from './MechanicPicker';
 import type { SearchHit } from './ItemCell';
+import { mayBeNewItemRefusal, prepareNewItems, unpricedNewItem } from './newItems';
 
 /** What a finished sale hands back to the workspace, which owns the one print root. */
 export interface PrintRequest {
@@ -217,6 +218,7 @@ export function BillPanel({
         discount_percent: '0.000',
         known_stock: hit.stock,
         stock_as_of: hit.stockAsOf,
+        ...(hit.isNewItem ? { new_item: true } : {}),
       };
       await store.addLine(draft.id, line);
       // `stayInRow` (Tab, owner request) keeps the cashier on this row — the caller
@@ -225,7 +227,8 @@ export function BillPanel({
       // so the next part can be typed without the mouse. `row + 1` rather than
       // `lines.length` because a product picked into an earlier row should still hand
       // over to the row beneath it.
-      if (!opts?.stayInRow) focusItemCell(row + 1);
+      // A new item stays too: its price has to be typed, and `BillGrid` goes there.
+      if (!opts?.stayInRow && !hit.isNewItem) focusItemCell(row + 1);
     },
     [draft.id, store, focusItemCell],
   );
@@ -248,6 +251,16 @@ export function BillPanel({
         return;
       }
 
+      const unpriced = unpricedNewItem(draft.lines);
+      if (unpriced) {
+        setUi({ conflict: { kind: 'price', itemName: unpriced.product_name } });
+        focusOnNextFrame(
+          `[data-cell="${draft.lines.indexOf(unpriced)}-price"]`,
+          panel.current,
+        );
+        return;
+      }
+
       const moneyProblem = blockingMoneyProblem(draft, policy);
       if (moneyProblem) {
         setUi({ conflict: { kind: 'money', message: moneyProblem } });
@@ -265,7 +278,7 @@ export function BillPanel({
         // awaited: no sale is attempted against a draft the server does not have.
         const version = await store.ensureOnServer(draft.id);
 
-        outcome = await finalizeSale({
+        const sale: Parameters<typeof finalizeSale>[0] = {
           draft: version === null ? draft : { ...draft, version },
           saleType,
           policy,
@@ -293,7 +306,21 @@ export function BillPanel({
                   },
                 }
               : {}),
-        });
+        };
+        outcome = await finalizeSale(sale);
+
+        // A new item created on this bill has no stock on record. Once the server has
+        // said so — and only for such items — it records the pieces being sold and the
+        // sale is sent once more. The refusal released the first key, so this is a clean
+        // attempt and never a second copy of a sale that went through.
+        if (
+          canCreateProduct &&
+          outcome.kind === 'refused' &&
+          mayBeNewItemRefusal(outcome.code) &&
+          (await prepareNewItems(draft.lines))
+        ) {
+          outcome = await finalizeSale(sale);
+        }
       } catch (error) {
         setUi({ busy: false });
         if (error instanceof OfflineFinalizationRefused) {
@@ -381,6 +408,7 @@ export function BillPanel({
       setUi,
       advanceAmount,
       advanceMethod,
+      canCreateProduct,
       canOverrideOversell,
       oversellApproved,
       oversellReason,
@@ -828,6 +856,14 @@ function ConflictPanel({
     );
   }
 
+  if (conflict.kind === 'price') {
+    return (
+      <Panel tone="warning" title={BILLING.newItemNeedsPriceTitle}>
+        {BILLING.newItemNeedsPrice(conflict.itemName)}
+      </Panel>
+    );
+  }
+
   if (conflict.kind === 'unconfirmed') {
     return (
       <Panel
@@ -891,6 +927,13 @@ function ConflictPanel({
         ) : null
       }
     >
+      {conflict.code === 'PRODUCT_INACTIVE' && Array.isArray(conflict.details.lines) ? (
+        <ul className="list-inside list-disc">
+          {(conflict.details.lines as Array<Record<string, string>>).map((line) => (
+            <li key={line.product_id}>{line.name}</li>
+          ))}
+        </ul>
+      ) : null}
       {/* Per-line detail, so "not enough stock" says which item and how much. */}
       {Array.isArray(conflict.details.shortfalls) ? (
         <ul className="list-inside list-disc">

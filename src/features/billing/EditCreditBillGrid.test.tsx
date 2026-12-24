@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   amend: vi.fn(),
   search: vi.fn(),
+  prepareNewItems: vi.fn(),
   mechanicSearch: vi.fn(),
   mechanicEnsure: vi.fn(),
 }));
@@ -34,6 +35,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/api/endpoints', () => ({
   invoices: { get: mocks.get, amend: mocks.amend },
   catalog: { search: mocks.search },
+  inventory: { prepareNewItems: mocks.prepareNewItems },
   mechanics: { search: mocks.mechanicSearch, ensure: mocks.mechanicEnsure },
 }));
 
@@ -93,6 +95,7 @@ beforeEach(() => {
   mocks.search.mockReset().mockResolvedValue({ items: [], page: {} });
   mocks.mechanicSearch.mockReset().mockResolvedValue({ items: [], page: {} });
   mocks.mechanicEnsure.mockReset();
+  mocks.prepareNewItems.mockReset().mockResolvedValue({ prepared: [] });
 });
 
 function renderEditor(
@@ -273,6 +276,44 @@ describe('EditCreditBillGrid', () => {
         name: 'I approve this sale against insufficient recorded stock',
       }),
     ).toBeInTheDocument();
+  });
+
+  it('prepares only the pieces the edit adds, then saves once more', async () => {
+    // The bill took 2 and now takes 5, so 3 more leave the shop. Recording 5 would
+    // invent two pieces.
+    mocks.get.mockResolvedValue(invoice());
+    mocks.amend.mockRejectedValueOnce(refused('OVERSELL_REASON_REQUIRED'));
+    mocks.amend.mockResolvedValueOnce(invoice());
+    mocks.prepareNewItems.mockResolvedValue({ prepared: ['prod-1'] });
+    const user = userEvent.setup();
+    const onSaved = vi.fn();
+    renderEditor({ canCreateProduct: true, onSaved });
+    const quantity = await screen.findByLabelText('Quantity, row 1');
+    await user.clear(quantity);
+    await user.type(quantity, '5');
+    await user.tab();
+    await user.click(screen.getByRole('button', { name: SAVE_LABEL }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(mocks.prepareNewItems).toHaveBeenCalledWith([
+      { product_id: 'prod-1', quantity: '3.000', unit_price: '1250.0000' },
+    ]);
+    expect(mocks.amend).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows the refusal, and saves nothing more, when no new item was the cause', async () => {
+    mocks.get.mockResolvedValue(invoice());
+    mocks.amend.mockRejectedValueOnce(refused('INSUFFICIENT_STOCK'));
+    const user = userEvent.setup();
+    renderEditor({ canCreateProduct: true });
+    const quantity = await screen.findByLabelText('Quantity, row 1');
+    await user.clear(quantity);
+    await user.type(quantity, '5');
+    await user.tab();
+    await user.click(screen.getByRole('button', { name: SAVE_LABEL }));
+
+    expect(await screen.findByText(/There is not enough stock/)).toBeInTheDocument();
+    expect(mocks.amend).toHaveBeenCalledTimes(1);
   });
 
   it('never calls amend for a bill that failed to load', async () => {

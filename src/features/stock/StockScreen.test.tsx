@@ -27,8 +27,26 @@ const adjust = vi.fn();
 const saveStockEntries = vi.fn();
 const resolveStockEntry = vi.fn();
 const movementReport = vi.fn();
+const newItems = vi.fn();
+const addNewItemToStock = vi.fn();
+
+const updateProduct = vi.fn();
+const deactivate = vi.fn();
+const restore = vi.fn();
+const deleted = vi.fn();
 
 vi.mock('@/api/endpoints', () => ({
+  locations: {
+    tree: () => Promise.resolve({ items: [] }),
+    unplaced: () => Promise.resolve({ items: [] }),
+    awaitingPlacement: () => Promise.resolve({ items: [] }),
+  },
+  catalog: {
+    update: (...args: unknown[]) => updateProduct(...args) as unknown,
+    deactivate: (...args: unknown[]) => deactivate(...args) as unknown,
+    restore: (...args: unknown[]) => restore(...args) as unknown,
+    deleted: (...args: unknown[]) => deleted(...args) as unknown,
+  },
   inventory: {
     balances: (...args: unknown[]) => balances(...args) as unknown,
     movements: (...args: unknown[]) => movements(...args) as unknown,
@@ -36,6 +54,8 @@ vi.mock('@/api/endpoints', () => ({
     saveStockEntries: (...args: unknown[]) => saveStockEntries(...args) as unknown,
     resolveStockEntry: (...args: unknown[]) => resolveStockEntry(...args) as unknown,
     movementReport: (...args: unknown[]) => movementReport(...args) as unknown,
+    newItems: (...args: unknown[]) => newItems(...args) as unknown,
+    addNewItemToStock: (...args: unknown[]) => addNewItemToStock(...args) as unknown,
   },
 }));
 
@@ -80,6 +100,16 @@ beforeEach(() => {
   balances.mockResolvedValue({ items: ROWS, as_of: '2026-10-30T10:00:00Z' });
   movements.mockResolvedValue({ items: [], as_of: '2026-10-30T10:00:00Z' });
   adjust.mockResolvedValue({ movement_id: 'm1' });
+  updateProduct.mockReset().mockResolvedValue({ default_selling_price: '375.0000' });
+  deactivate.mockReset().mockResolvedValue(undefined);
+  restore.mockReset().mockResolvedValue(undefined);
+  deleted.mockReset().mockResolvedValue({ items: [], recovery_days: 10 });
+  newItems.mockReset().mockResolvedValue({ items: [], as_of: '2026-10-30T10:00:00Z' });
+  addNewItemToStock.mockReset().mockResolvedValue({
+    product_id: 'n1',
+    quantity_added: '20.000',
+    quantity_after: '20.000',
+  });
   movementReport.mockReset();
   movementReport.mockResolvedValue({
     on_date: TODAY,
@@ -99,7 +129,17 @@ const TODAY = '2026-11-02';
 
 describe('the stock list', () => {
   it('shows each item with its quantity', async () => {
-    render(<StockScreen canAdjust canAddStock businessDate={TODAY} />);
+    render(
+      <StockScreen
+        initialView="items"
+        canAdjust
+        canAddStock
+        canEditLocations
+        canEditItems
+        online
+        businessDate={TODAY}
+      />,
+    );
     const list = within(await stockList());
     expect(list.getByText('Tie Rod End Bolero')).toBeInTheDocument();
     expect(list.getByText('4')).toBeInTheDocument();
@@ -107,13 +147,33 @@ describe('the stock list', () => {
 
   it('marks a low item in words, not only in colour', async () => {
     // 4 on hand against a reorder level of 10.
-    render(<StockScreen canAdjust canAddStock businessDate={TODAY} />);
+    render(
+      <StockScreen
+        initialView="items"
+        canAdjust
+        canAddStock
+        canEditLocations
+        canEditItems
+        online
+        businessDate={TODAY}
+      />,
+    );
     const list = within(await stockList());
     expect(list.getByText('Running low')).toBeInTheDocument();
   });
 
   it('does not call an item low when it has no reorder level', async () => {
-    render(<StockScreen canAdjust canAddStock businessDate={TODAY} />);
+    render(
+      <StockScreen
+        initialView="items"
+        canAdjust
+        canAddStock
+        canEditLocations
+        canEditItems
+        online
+        businessDate={TODAY}
+      />,
+    );
     await loaded('Oil Filter Scorpio');
     // Exactly one badge — the first row's. A missing level must not be read as zero and
     // then compared against.
@@ -122,14 +182,34 @@ describe('the stock list', () => {
   });
 
   it('shows "Not set" rather than 0 for a missing reorder level', async () => {
-    render(<StockScreen canAdjust canAddStock businessDate={TODAY} />);
+    render(
+      <StockScreen
+        initialView="items"
+        canAdjust
+        canAddStock
+        canEditLocations
+        canEditItems
+        online
+        businessDate={TODAY}
+      />,
+    );
     const list = within(await stockList());
     expect(list.getByText('Not set')).toBeInTheDocument();
   });
 
   it('asks the server for only low stock when the filter is pressed', async () => {
     const user = userEvent.setup();
-    render(<StockScreen canAdjust canAddStock businessDate={TODAY} />);
+    render(
+      <StockScreen
+        initialView="items"
+        canAdjust
+        canAddStock
+        canEditLocations
+        canEditItems
+        online
+        businessDate={TODAY}
+      />,
+    );
     await loaded();
     await user.click(screen.getByRole('button', { name: /Only what is running low/ }));
     await waitFor(() =>
@@ -141,7 +221,17 @@ describe('the stock list', () => {
     // `tierod` must find `Tie Rod End` — a cashier should not have to learn that this
     // box behaves differently from the one they use all day.
     const user = userEvent.setup();
-    render(<StockScreen canAdjust canAddStock businessDate={TODAY} />);
+    render(
+      <StockScreen
+        initialView="items"
+        canAdjust
+        canAddStock
+        canEditLocations
+        canEditItems
+        online
+        businessDate={TODAY}
+      />,
+    );
     await loaded();
     await user.type(screen.getByLabelText('Find an item'), 'tierod');
     const list = within(await stockList());
@@ -151,30 +241,69 @@ describe('the stock list', () => {
 
   it('says which kind of empty it is', async () => {
     balances.mockResolvedValue({ items: [], as_of: '2026-10-30T10:00:00Z' });
-    render(<StockScreen canAdjust canAddStock businessDate={TODAY} />);
+    render(
+      <StockScreen
+        initialView="items"
+        canAdjust
+        canAddStock
+        canEditLocations
+        canEditItems
+        online
+        businessDate={TODAY}
+      />,
+    );
     expect(await screen.findByText(/No stock has been recorded yet/)).toBeInTheDocument();
   });
 });
 
 describe('FR-INV-002 — the ledger is the only writer', () => {
-  it('offers no way to set a quantity', async () => {
-    render(<StockScreen canAdjust canAddStock businessDate={TODAY} />);
+  it('offers no “set to” control beside the pencils', async () => {
+    render(
+      <StockScreen
+        initialView="items"
+        canAdjust
+        canAddStock
+        canEditLocations
+        canEditItems
+        online
+        businessDate={TODAY}
+      />,
+    );
     await loaded();
-    // The affordance is "Adjust", never "Set". A field that set a quantity directly
-    // would bypass the movement ledger entirely.
+    // The pencil records a difference (tested below); nothing sends a total.
     expect(screen.queryByLabelText(/^Set /i)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Set\b/i })).not.toBeInTheDocument();
   });
 
   it('hides the adjust control without the permission', async () => {
-    render(<StockScreen canAdjust={false} canAddStock={false} businessDate={TODAY} />);
+    render(
+      <StockScreen
+        initialView="items"
+        canAdjust={false}
+        canAddStock={false}
+        canEditLocations={false}
+        canEditItems={false}
+        online
+        businessDate={TODAY}
+      />,
+    );
     await loaded();
     expect(screen.queryByRole('button', { name: 'Adjust' })).not.toBeInTheDocument();
   });
 
   it('asks for a difference, not a new total', async () => {
     const user = userEvent.setup();
-    render(<StockScreen canAdjust canAddStock businessDate={TODAY} />);
+    render(
+      <StockScreen
+        initialView="items"
+        canAdjust
+        canAddStock
+        canEditLocations
+        canEditItems
+        online
+        businessDate={TODAY}
+      />,
+    );
     await loaded();
     await user.click(screen.getAllByRole('button', { name: 'Adjust' })[0]!);
     expect(screen.getByText('The difference, not the new total.')).toBeInTheDocument();
@@ -182,7 +311,17 @@ describe('FR-INV-002 — the ledger is the only writer', () => {
 
   it('refuses an adjustment with no reason', async () => {
     const user = userEvent.setup();
-    render(<StockScreen canAdjust canAddStock businessDate={TODAY} />);
+    render(
+      <StockScreen
+        initialView="items"
+        canAdjust
+        canAddStock
+        canEditLocations
+        canEditItems
+        online
+        businessDate={TODAY}
+      />,
+    );
     await loaded();
     await user.click(screen.getAllByRole('button', { name: 'Adjust' })[0]!);
     await user.type(screen.getByLabelText('How many?'), '2');
@@ -196,7 +335,17 @@ describe('FR-INV-002 — the ledger is the only writer', () => {
 
   it('refuses an adjustment that would take stock below zero', async () => {
     const user = userEvent.setup();
-    render(<StockScreen canAdjust canAddStock businessDate={TODAY} />);
+    render(
+      <StockScreen
+        initialView="items"
+        canAdjust
+        canAddStock
+        canEditLocations
+        canEditItems
+        online
+        businessDate={TODAY}
+      />,
+    );
     await loaded();
     await user.click(screen.getAllByRole('button', { name: 'Adjust' })[0]!);
     // 4 on hand, decreasing by 9.
@@ -209,7 +358,17 @@ describe('FR-INV-002 — the ledger is the only writer', () => {
 
   it('shows the resulting balance before committing', async () => {
     const user = userEvent.setup();
-    render(<StockScreen canAdjust canAddStock businessDate={TODAY} />);
+    render(
+      <StockScreen
+        initialView="items"
+        canAdjust
+        canAddStock
+        canEditLocations
+        canEditItems
+        online
+        businessDate={TODAY}
+      />,
+    );
     await loaded();
     await user.click(screen.getAllByRole('button', { name: 'Adjust' })[0]!);
     await user.type(screen.getByLabelText('How many?'), '1');
@@ -226,7 +385,17 @@ describe('FR-INV-002 — the ledger is the only writer', () => {
 
   it('sends a negative delta for a decrease, taking the sign from the reason', async () => {
     const user = userEvent.setup();
-    render(<StockScreen canAdjust canAddStock businessDate={TODAY} />);
+    render(
+      <StockScreen
+        initialView="items"
+        canAdjust
+        canAddStock
+        canEditLocations
+        canEditItems
+        online
+        businessDate={TODAY}
+      />,
+    );
     await loaded();
     await user.click(screen.getAllByRole('button', { name: 'Adjust' })[0]!);
     await user.type(screen.getByLabelText('How many?'), '2');
@@ -242,7 +411,17 @@ describe('FR-INV-002 — the ledger is the only writer', () => {
 
   it('sends a positive delta when the reason is an increase', async () => {
     const user = userEvent.setup();
-    render(<StockScreen canAdjust canAddStock businessDate={TODAY} />);
+    render(
+      <StockScreen
+        initialView="items"
+        canAdjust
+        canAddStock
+        canEditLocations
+        canEditItems
+        online
+        businessDate={TODAY}
+      />,
+    );
     await loaded();
     await user.click(screen.getAllByRole('button', { name: 'Adjust' })[0]!);
     await user.click(screen.getByLabelText('There is more than the system says'));
@@ -258,7 +437,17 @@ describe('FR-INV-002 — the ledger is the only writer', () => {
 
   it('sends an idempotency key, so a retried adjustment cannot apply twice', async () => {
     const user = userEvent.setup();
-    render(<StockScreen canAdjust canAddStock businessDate={TODAY} />);
+    render(
+      <StockScreen
+        initialView="items"
+        canAdjust
+        canAddStock
+        canEditLocations
+        canEditItems
+        online
+        businessDate={TODAY}
+      />,
+    );
     await loaded();
     await user.click(screen.getAllByRole('button', { name: 'Adjust' })[0]!);
     await user.type(screen.getByLabelText('How many?'), '1');
@@ -303,7 +492,17 @@ describe('movement history', () => {
       as_of: '2026-10-30T10:00:00Z',
     });
     const user = userEvent.setup();
-    render(<StockScreen canAdjust canAddStock businessDate={TODAY} />);
+    render(
+      <StockScreen
+        initialView="items"
+        canAdjust
+        canAddStock
+        canEditLocations
+        canEditItems
+        online
+        businessDate={TODAY}
+      />,
+    );
     await loaded();
     await user.click(screen.getAllByRole('button', { name: 'History' })[0]!);
 
@@ -331,7 +530,17 @@ describe('movement history', () => {
       as_of: '2026-10-30T10:00:00Z',
     });
     const user = userEvent.setup();
-    render(<StockScreen canAdjust canAddStock businessDate={TODAY} />);
+    render(
+      <StockScreen
+        initialView="items"
+        canAdjust
+        canAddStock
+        canEditLocations
+        canEditItems
+        online
+        businessDate={TODAY}
+      />,
+    );
     await loaded();
     await user.click(screen.getAllByRole('button', { name: 'History' })[0]!);
 
@@ -341,7 +550,17 @@ describe('movement history', () => {
 
   it('says so when nothing has moved', async () => {
     const user = userEvent.setup();
-    render(<StockScreen canAdjust canAddStock businessDate={TODAY} />);
+    render(
+      <StockScreen
+        initialView="items"
+        canAdjust
+        canAddStock
+        canEditLocations
+        canEditItems
+        online
+        businessDate={TODAY}
+      />,
+    );
     await loaded();
     await user.click(screen.getAllByRole('button', { name: 'History' })[0]!);
     expect(await screen.findByText(/Nothing has moved/)).toBeInTheDocument();
@@ -351,7 +570,15 @@ describe('movement history', () => {
 describe('accessibility', () => {
   it('has no axe violations', async () => {
     const { container } = render(
-      <StockScreen canAdjust canAddStock businessDate={TODAY} />,
+      <StockScreen
+        initialView="items"
+        canAdjust
+        canAddStock
+        canEditLocations
+        canEditItems
+        online
+        businessDate={TODAY}
+      />,
     );
     await loaded();
     const results = await axe.run(container, {
@@ -369,7 +596,17 @@ describe('accessibility', () => {
 describe('the stock movement report, alongside what was already here', () => {
   it('opens from the Stock page and asks for the business date', async () => {
     const user = userEvent.setup();
-    render(<StockScreen canAdjust canAddStock businessDate={TODAY} />);
+    render(
+      <StockScreen
+        initialView="items"
+        canAdjust
+        canAddStock
+        canEditLocations
+        canEditItems
+        online
+        businessDate={TODAY}
+      />,
+    );
     await loaded();
 
     await user.click(screen.getByRole('button', { name: 'Stock Movement Report' }));
@@ -386,7 +623,17 @@ describe('the stock movement report, alongside what was already here', () => {
 
   it('leaves every existing control exactly where it was', async () => {
     const user = userEvent.setup();
-    render(<StockScreen canAdjust canAddStock businessDate={TODAY} />);
+    render(
+      <StockScreen
+        initialView="items"
+        canAdjust
+        canAddStock
+        canEditLocations
+        canEditItems
+        online
+        businessDate={TODAY}
+      />,
+    );
     await loaded();
 
     await user.click(screen.getByRole('button', { name: 'Stock Movement Report' }));
@@ -407,7 +654,17 @@ describe('the stock movement report, alongside what was already here', () => {
 
   it('closes again, leaving the screen as it was', async () => {
     const user = userEvent.setup();
-    render(<StockScreen canAdjust canAddStock businessDate={TODAY} />);
+    render(
+      <StockScreen
+        initialView="items"
+        canAdjust
+        canAddStock
+        canEditLocations
+        canEditItems
+        online
+        businessDate={TODAY}
+      />,
+    );
     await loaded();
 
     await user.click(screen.getByRole('button', { name: 'Stock Movement Report' }));
@@ -423,11 +680,456 @@ describe('the stock movement report, alongside what was already here', () => {
   });
 
   it('does not open by itself — the stock list is what the screen shows first', async () => {
-    render(<StockScreen canAdjust canAddStock businessDate={TODAY} />);
+    render(
+      <StockScreen
+        initialView="items"
+        canAdjust
+        canAddStock
+        canEditLocations
+        canEditItems
+        online
+        businessDate={TODAY}
+      />,
+    );
     await loaded();
     expect(movementReport).not.toHaveBeenCalled();
     expect(
       screen.queryByRole('region', { name: /Stock movement on one day/i }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe('new items created while billing (owner request, 2026-12-23)', () => {
+  const GEAR = {
+    product_id: 'n1',
+    name: 'Gear Lever',
+    selling_price: '450.0000',
+    quantity_sold: '2.000',
+    quantity: '0.000',
+  };
+  const HORN = {
+    product_id: 'n2',
+    name: 'Horn Relay',
+    selling_price: '0.0000',
+    quantity_sold: '0',
+    quantity: '0.000',
+  };
+  const AS_OF = '2026-10-30T10:00:00Z';
+
+  function renderScreen(canAddStock = true) {
+    return render(
+      <StockScreen
+        initialView="items"
+        canAdjust
+        canAddStock={canAddStock}
+        canEditLocations
+        canEditItems
+        online
+        businessDate={TODAY}
+      />,
+    );
+  }
+
+  async function openNewItems(user: ReturnType<typeof userEvent.setup>, count: number) {
+    await user.click(await screen.findByRole('tab', { name: `New items (${count})` }));
+    return screen.findByRole('table', { name: 'New items created while billing' });
+  }
+
+  it('lists them on their own tab and keeps them out of the stock list', async () => {
+    newItems.mockResolvedValue({ items: [GEAR, HORN], as_of: AS_OF });
+    // Sold already, so the ledger holds a balance row of nothing for it.
+    balances.mockResolvedValue({
+      items: [
+        ...ROWS,
+        { product_id: 'n1', name: 'Gear Lever', quantity: '0.000', reorder_level: null },
+      ],
+      as_of: AS_OF,
+    });
+    const user = userEvent.setup();
+    renderScreen();
+
+    const list = within(await stockList());
+    await waitFor(() => expect(list.queryByText('Gear Lever')).not.toBeInTheDocument());
+    expect(list.getByText('Tie Rod End Bolero')).toBeInTheDocument();
+
+    const table = within(await openNewItems(user, 2));
+    expect(table.getByText('Gear Lever')).toBeInTheDocument();
+    // What the bill said is filled in; what nobody has said is left blank.
+    expect(table.getByLabelText('Price of Gear Lever')).toHaveValue('450');
+    expect(table.getByLabelText('Price of Horn Relay')).toHaveValue('');
+    expect(table.getByLabelText('Minimum quantity of Gear Lever')).toHaveValue('10');
+    expect(table.getByLabelText('How many Gear Lever you have now')).toHaveValue('');
+  });
+
+  it('adds one item, leaves the others, and moves on to the next', async () => {
+    newItems.mockResolvedValueOnce({ items: [GEAR, HORN], as_of: AS_OF });
+    newItems.mockResolvedValueOnce({ items: [GEAR, HORN], as_of: AS_OF });
+    newItems.mockResolvedValue({ items: [HORN], as_of: AS_OF });
+    const user = userEvent.setup();
+    renderScreen();
+    const table = within(await openNewItems(user, 2));
+
+    await user.type(table.getByLabelText('How many Gear Lever you have now'), '20');
+    await user.click(table.getByRole('button', { name: 'Add Gear Lever to stock' }));
+
+    expect(await screen.findByText('Gear Lever is now in stock.')).toBeInTheDocument();
+    expect(addNewItemToStock).toHaveBeenCalledTimes(1);
+    expect(addNewItemToStock).toHaveBeenCalledWith(
+      'n1',
+      { price: '450', min_qty: '10', stock_qty: '20' },
+      expect.any(String),
+    );
+    expect(screen.getByRole('tab', { name: 'New items (1)' })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByLabelText('How many Horn Relay you have now')).toHaveFocus(),
+    );
+  });
+
+  it('asks for what is missing before sending anything', async () => {
+    newItems.mockResolvedValue({ items: [HORN], as_of: AS_OF });
+    const user = userEvent.setup();
+    renderScreen();
+    const table = within(await openNewItems(user, 1));
+    const add = table.getByRole('button', { name: 'Add Horn Relay to stock' });
+
+    await user.click(add);
+    expect(screen.getByRole('alert')).toHaveTextContent('Enter a price above zero.');
+    await user.type(table.getByLabelText('Price of Horn Relay'), '90');
+    for (const wrong of ['0', '2.5', 'abc']) {
+      const quantity = table.getByLabelText('How many Horn Relay you have now');
+      await user.clear(quantity);
+      await user.type(quantity, `${wrong}{Enter}`);
+      expect(screen.getByRole('alert')).toHaveTextContent(/whole number above zero/);
+    }
+    expect(addNewItemToStock).not.toHaveBeenCalled();
+  });
+
+  it('retries with the same key, and a changed count is a new one', async () => {
+    newItems.mockResolvedValue({ items: [GEAR], as_of: AS_OF });
+    addNewItemToStock.mockRejectedValue(new Error('network'));
+    const user = userEvent.setup();
+    renderScreen();
+    const table = within(await openNewItems(user, 1));
+    const quantity = table.getByLabelText('How many Gear Lever you have now');
+
+    await user.type(quantity, '20{Enter}');
+    await screen.findByRole('alert');
+    await user.type(quantity, '{Enter}');
+    await waitFor(() => expect(addNewItemToStock).toHaveBeenCalledTimes(2));
+    await screen.findByRole('alert');
+    await user.type(quantity, '1{Enter}');
+    await waitFor(() => expect(addNewItemToStock).toHaveBeenCalledTimes(3));
+
+    const keys = addNewItemToStock.mock.calls.map((call) => call[2] as string);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
+  it('is a read-only list without the permission to add stock', async () => {
+    newItems.mockResolvedValue({ items: [GEAR], as_of: AS_OF });
+    const user = userEvent.setup();
+    renderScreen(false);
+    const table = within(await openNewItems(user, 1));
+    expect(table.getByText('Gear Lever')).toBeInTheDocument();
+    expect(table.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(table.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('says so when there are none, and a failure to load is not mistaken for that', async () => {
+    const user = userEvent.setup();
+    renderScreen();
+    await user.click(await screen.findByRole('tab', { name: 'New items' }));
+    expect(await screen.findByText(/^No new items\./)).toBeInTheDocument();
+
+    newItems.mockRejectedValue(new Error('network'));
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() =>
+      expect(screen.queryByText(/^No new items\./)).not.toBeInTheDocument(),
+    );
+  });
+
+  it('has no serious accessibility violations', async () => {
+    newItems.mockResolvedValue({ items: [GEAR, HORN], as_of: AS_OF });
+    const user = userEvent.setup();
+    const { container } = renderScreen();
+    await openNewItems(user, 2);
+    const results = await axe.run(container, {
+      rules: { 'color-contrast': { enabled: false } },
+    });
+    expect(
+      results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical'),
+    ).toEqual([]);
+  });
+});
+
+describe('deleting an item, and bringing it back', () => {
+  const TIE_ROD = {
+    product_id: 'p1',
+    name: 'Tie Rod End Bolero',
+    sku: null,
+    default_selling_price: '450.0000',
+    quantity: '4.000',
+    deleted_at: '2026-12-24T10:00:00Z',
+    days_left: 10,
+  };
+
+  function renderScreen(canEditItems = true) {
+    return render(
+      <StockScreen
+        initialView="items"
+        canAdjust
+        canAddStock
+        canEditLocations={canEditItems}
+        canEditItems={canEditItems}
+        online
+        businessDate={TODAY}
+      />,
+    );
+  }
+
+  it('takes it off the list at once, with no question asked, and offers Undo', async () => {
+    const user = userEvent.setup();
+    renderScreen();
+    const list = within(await stockList());
+    deleted.mockResolvedValue({ items: [TIE_ROD], recovery_days: 10 });
+
+    await user.click(
+      list.getByRole('button', { name: 'Delete Tie Rod End Bolero from stock' }),
+    );
+
+    expect(
+      await screen.findByText('Tie Rod End Bolero was deleted.'),
+    ).toBeInTheDocument();
+    expect(deactivate).toHaveBeenCalledExactlyOnceWith('p1');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(list.queryByText('Tie Rod End Bolero')).not.toBeInTheDocument();
+    expect(list.getByText('Oil Filter Scorpio')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Deleted items (1)' })).toBeInTheDocument();
+
+    deleted.mockResolvedValue({ items: [], recovery_days: 10 });
+    await user.click(
+      screen.getByRole('button', { name: 'Undo deleting Tie Rod End Bolero' }),
+    );
+    expect(
+      await screen.findByText('Tie Rod End Bolero is back in stock.'),
+    ).toBeInTheDocument();
+    expect(restore).toHaveBeenCalledExactlyOnceWith('p1');
+    expect(within(await stockList()).getByText('Tie Rod End Bolero')).toBeInTheDocument();
+  });
+
+  it('keeps the item listed when the server refuses', async () => {
+    deactivate.mockRejectedValue(new Error('network'));
+    const user = userEvent.setup();
+    renderScreen();
+    const list = within(await stockList());
+    await user.click(
+      list.getByRole('button', { name: 'Delete Tie Rod End Bolero from stock' }),
+    );
+    expect(await screen.findByText(/^Tie Rod End Bolero: /)).toBeInTheDocument();
+    expect(list.getByText('Tie Rod End Bolero')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Undo/ })).not.toBeInTheDocument();
+  });
+
+  it('restores from its own tab, which says how long is left', async () => {
+    deleted.mockResolvedValue({
+      items: [TIE_ROD, { ...TIE_ROD, product_id: 'p9', name: 'Horn', days_left: 1 }],
+      recovery_days: 10,
+    });
+    const user = userEvent.setup();
+    const { container } = renderScreen();
+    await user.click(await screen.findByRole('tab', { name: 'Deleted items (2)' }));
+
+    const table = within(screen.getByRole('table', { name: 'Deleted items' }));
+    expect(table.getByText('10 days left')).toBeInTheDocument();
+    expect(table.getByText('1 day left')).toBeInTheDocument();
+    const results = await axe.run(container, {
+      rules: { 'color-contrast': { enabled: false } },
+    });
+    expect(
+      results.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical'),
+    ).toEqual([]);
+
+    deleted.mockResolvedValue({ items: [TIE_ROD], recovery_days: 10 });
+    await user.click(table.getByRole('button', { name: 'Restore Horn to stock' }));
+    expect(await screen.findByText('Horn is back in stock.')).toBeInTheDocument();
+    expect(restore).toHaveBeenCalledExactlyOnceWith('p9');
+    expect(screen.getByRole('tab', { name: 'Deleted items (1)' })).toBeInTheDocument();
+  });
+
+  it('can delete a new item from billing that was a mistake', async () => {
+    newItems.mockResolvedValue({
+      items: [
+        {
+          product_id: 'n1',
+          name: 'Gaer Lever',
+          selling_price: '0.0000',
+          quantity_sold: '0.000',
+          quantity: '0.000',
+        },
+      ],
+      as_of: '2026-12-24T10:00:00Z',
+    });
+    const user = userEvent.setup();
+    renderScreen();
+    await user.click(await screen.findByRole('tab', { name: 'New items (1)' }));
+    await user.click(
+      screen.getByRole('button', { name: 'Delete Gaer Lever from stock' }),
+    );
+    expect(await screen.findByText('Gaer Lever was deleted.')).toBeInTheDocument();
+    expect(deactivate).toHaveBeenCalledExactlyOnceWith('n1');
+    expect(screen.getByRole('tab', { name: 'New items' })).toBeInTheDocument();
+  });
+
+  it('offers nothing to someone who may not delete', async () => {
+    renderScreen(false);
+    await stockList();
+    expect(screen.queryByRole('button', { name: /^Delete/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /Deleted/ })).not.toBeInTheDocument();
+    expect(deleted).not.toHaveBeenCalled();
+  });
+});
+
+describe('the pencils', () => {
+  function show(props: Partial<React.ComponentProps<typeof StockScreen>> = {}) {
+    render(
+      <StockScreen
+        initialView="items"
+        canAdjust
+        canAddStock
+        canEditLocations
+        canEditItems
+        online
+        businessDate={TODAY}
+        {...props}
+      />,
+    );
+  }
+  const priceOf = (name: string) => ({ name: `Change the price of ${name}` });
+  const quantityOf = (name: string) => ({ name: `Change the quantity of ${name}` });
+
+  beforeEach(() => {
+    balances.mockResolvedValue({
+      items: ROWS.map((row) => ({ ...row, default_selling_price: '350.0000' })),
+      as_of: '2026-10-30T10:00:00Z',
+    });
+  });
+
+  it('changes a price and leaves the quantity alone', async () => {
+    const user = userEvent.setup();
+    show();
+    await loaded();
+    await user.click(screen.getByRole('button', priceOf('Oil Filter Scorpio')));
+    const box = screen.getByRole('textbox', priceOf('Oil Filter Scorpio'));
+    expect(box).toHaveValue('350');
+    await user.clear(box);
+    await user.type(box, '375');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    const list = within(await stockList());
+    expect(await list.findByText('375')).toBeInTheDocument();
+    expect(updateProduct).toHaveBeenCalledExactlyOnceWith('p2', {
+      default_selling_price: '375',
+    });
+    expect(adjust).not.toHaveBeenCalled();
+    // Only the row that was changed.
+    expect(list.getByText('350')).toBeInTheDocument();
+    expect(screen.getByRole('button', priceOf('Oil Filter Scorpio'))).toHaveFocus();
+  });
+
+  it('sends the difference from a counted quantity, naming both figures', async () => {
+    const user = userEvent.setup();
+    show();
+    await loaded();
+    await user.click(screen.getByRole('button', quantityOf('Oil Filter Scorpio')));
+    const box = screen.getByRole('textbox', quantityOf('Oil Filter Scorpio'));
+    await user.clear(box);
+    await user.type(box, '40{Enter}');
+
+    await waitFor(() => expect(adjust).toHaveBeenCalledTimes(1));
+    expect(adjust.mock.calls[0]![0]).toEqual({
+      product_id: 'p2',
+      quantity_delta: '-2',
+      reason_code: 'adjustment_decrease',
+      reason_text: 'Changed on the Inventory page from 42 to 40',
+    });
+    expect(updateProduct).not.toHaveBeenCalled();
+    await waitFor(() => expect(balances).toHaveBeenCalledTimes(2));
+  });
+
+  it('records an increase as one', async () => {
+    const user = userEvent.setup();
+    show();
+    await loaded();
+    await user.click(screen.getByRole('button', quantityOf('Tie Rod End Bolero')));
+    await user.keyboard('9{Enter}');
+    await waitFor(() => expect(adjust).toHaveBeenCalledTimes(1));
+    expect(adjust.mock.calls[0]![0]).toMatchObject({
+      quantity_delta: '5',
+      reason_code: 'adjustment_increase',
+    });
+  });
+
+  it('writes nothing when the quantity is unchanged or the edit is cancelled', async () => {
+    const user = userEvent.setup();
+    show();
+    await loaded();
+    await user.click(screen.getByRole('button', quantityOf('Oil Filter Scorpio')));
+    await user.keyboard('{Enter}');
+    await user.click(await screen.findByRole('button', quantityOf('Oil Filter Scorpio')));
+    await user.keyboard('7{Escape}');
+    expect(screen.queryByRole('textbox', quantityOf('Oil Filter Scorpio'))).toBeNull();
+    expect(adjust).not.toHaveBeenCalled();
+  });
+
+  it('says what is wrong with a figure it will not send', async () => {
+    const user = userEvent.setup();
+    show();
+    await loaded();
+    await user.click(screen.getByRole('button', priceOf('Oil Filter Scorpio')));
+    await user.keyboard('0{Enter}');
+    expect(await screen.findByText('Enter a price above zero.')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', quantityOf('Oil Filter Scorpio')));
+    await user.keyboard('-1{Enter}');
+    expect(await screen.findByText('Enter how many there are now.')).toBeInTheDocument();
+    expect(updateProduct).not.toHaveBeenCalled();
+    expect(adjust).not.toHaveBeenCalled();
+  });
+
+  it('keeps the box open when the server refuses, and retries under the same key', async () => {
+    const user = userEvent.setup();
+    adjust.mockRejectedValueOnce(new Error('network'));
+    show();
+    await loaded();
+    await user.click(screen.getByRole('button', quantityOf('Oil Filter Scorpio')));
+    await user.keyboard('40{Enter}');
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(adjust).toHaveBeenCalledTimes(2));
+    expect(adjust.mock.calls[1]![1]).toBe(adjust.mock.calls[0]![1]);
+  });
+
+  it('shows each pencil only to somebody who may use it', async () => {
+    show({ canEditItems: false, canAdjust: false });
+    await loaded();
+    expect(screen.queryByRole('button', { name: /^Change the/ })).toBeNull();
+  });
+});
+
+describe('opening Inventory', () => {
+  it('starts on where stock is kept', () => {
+    render(
+      <StockScreen
+        canAdjust
+        canAddStock
+        canEditLocations
+        canEditItems
+        online
+        businessDate={TODAY}
+      />,
+    );
+    const tabs = screen.getAllByRole('tab');
+    expect(tabs[0]).toHaveTextContent('Where it is kept');
+    expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
   });
 });

@@ -200,7 +200,8 @@ async function addStock(
   page: Page,
   values: { item: string; price: string; min: string; qty: string },
 ): Promise<void> {
-  await goTo(page, 'Stock');
+  await goTo(page, 'Inventory');
+  await page.getByRole('tab', { name: /^All items/ }).click();
   await page.getByRole('button', { name: 'Add Items' }).click();
   await fillSheetRow(page, 1, values);
   await page.getByRole('button', { name: 'Save these items' }).click();
@@ -262,7 +263,7 @@ test.describe('the client redesign, end to end', () => {
       'Billing',
       'Daily Bills',
       'Credit Bills',
-      'Stock',
+      'Inventory',
       'Customers',
       'Saving and syncing',
     ]) {
@@ -304,7 +305,7 @@ test.describe('the client redesign, end to end', () => {
       'Billing',
       'Daily Bills',
       'Credit Bills',
-      'Stock',
+      'Inventory',
       'Customers',
       'Saving and syncing',
     ];
@@ -321,7 +322,7 @@ test.describe('the client redesign, end to end', () => {
     expect(box!.height).toBeGreaterThan(box!.width);
 
     // Every section opens something, so there are no dead entries.
-    for (const section of ['Daily Bills', 'Credit Bills', 'Stock', 'Customers']) {
+    for (const section of ['Daily Bills', 'Credit Bills', 'Inventory', 'Customers']) {
       await goTo(page, section);
       await expect(
         page
@@ -484,7 +485,8 @@ test.describe('the client redesign, end to end', () => {
     page,
   }) => {
     await signIn(page);
-    await goTo(page, 'Stock');
+    await goTo(page, 'Inventory');
+    await page.getByRole('tab', { name: /^All items/ }).click();
     await page.getByRole('button', { name: 'Add Items' }).click();
 
     const sheet = page.getByRole('table', { name: /Add stock/i });
@@ -561,7 +563,8 @@ test.describe('the client redesign, end to end', () => {
     const name = uniqueName('Preview Item');
     await addStock(page, { item: name, price: '30', min: '50', qty: '20' });
 
-    await goTo(page, 'Stock');
+    await goTo(page, 'Inventory');
+    await page.getByRole('tab', { name: /^All items/ }).click();
     await page.getByRole('button', { name: 'Add Items' }).click();
     await page.getByLabel('Item, row 1', { exact: true }).fill(name);
     await page.getByLabel('Stock Qty, row 1', { exact: true }).fill('200');
@@ -597,7 +600,8 @@ test.describe('the client redesign, end to end', () => {
     // Stock fell by exactly five, once.
     expect((await rowFor(page, name)).quantity).toBe('295.000');
 
-    await goTo(page, 'Stock');
+    await goTo(page, 'Inventory');
+    await page.getByRole('tab', { name: /^All items/ }).click();
     await page.getByLabel('Find an item').fill(name);
     await page
       .getByRole('table', { name: /Stock on hand/i })
@@ -624,7 +628,7 @@ test.describe('the client redesign, end to end', () => {
     expect(text).toMatch(/NAS\//);
   });
 
-  test('low stock is listed once an item falls below its own minimum, and leaves when it recovers', async ({
+  test('low stock is listed once an item reaches its own minimum, and leaves when it recovers', async ({
     page,
   }) => {
     await signIn(page);
@@ -637,12 +641,13 @@ test.describe('the client redesign, end to end', () => {
     const lowList = page.getByRole('list', { name: 'Items running low' });
     const thisItemIsLow = lowList.getByText(name);
 
-    // Exactly at the minimum is NOT low: the owner's rule is "goes below".
-    await addStock(page, { item: name, price: '30', min: '10', qty: '10' });
-    await goTo(page, 'Stock');
+    // One above the minimum is not low; reaching it is (owner's rule, 2026-11-22).
+    await addStock(page, { item: name, price: '30', min: '10', qty: '11' });
+    await goTo(page, 'Inventory');
+    await page.getByRole('tab', { name: /^All items/ }).click();
     await expect(thisItemIsLow).toHaveCount(0);
 
-    // Sell one to take it under.
+    // Sell one to bring it to the minimum.
     await goTo(page, 'Billing');
     await addToBill(page, name);
     await page.getByLabel('Item, row 1', { exact: true }).click();
@@ -654,24 +659,26 @@ test.describe('the client redesign, end to end', () => {
       timeout: 30_000,
     });
 
-    await goTo(page, 'Stock');
+    await goTo(page, 'Inventory');
+    await page.getByRole('tab', { name: /^All items/ }).click();
     await expect(page.getByRole('heading', { name: /Running low/ })).toBeVisible({
       timeout: 20_000,
     });
     await expect(thisItemIsLow).toHaveCount(1);
     // With both figures, because "running low" without the numbers tells nobody anything.
-    await expect(lowList.getByText(/9 left, minimum 10/)).toBeVisible();
+    await expect(lowList.getByText(/10 left, minimum 10/)).toBeVisible();
 
     // Put stock back; it leaves the list.
     await addStock(page, { item: name, price: '30', min: '10', qty: '50' });
-    await goTo(page, 'Stock');
+    await goTo(page, 'Inventory');
+    await page.getByRole('tab', { name: /^All items/ }).click();
     // Refreshed explicitly. The save already triggers a reload, but pressing Refresh
     // makes the assertion unambiguously about the server's figures rather than about
     // which of two reloads landed last.
     await page.getByRole('button', { name: 'Refresh' }).click();
     await expect(thisItemIsLow).toHaveCount(0);
-    // And the server agrees: 10 sold down to 9, plus 50, is 59 against a minimum of 10.
-    expect((await rowFor(page, name)).quantity).toBe('59.000');
+    // And the server agrees: 11 sold down to 10, plus 50, is 60 against a minimum of 10.
+    expect((await rowFor(page, name)).quantity).toBe('60.000');
   });
 
   // --- credit history (client §4) --------------------------------------------
@@ -810,7 +817,7 @@ test.describe('the client redesign, end to end', () => {
     await page.getByLabel('Quantity, row 1', { exact: true }).fill('7');
     await page.getByLabel('Item, row 1', { exact: true }).click();
 
-    await goTo(page, 'Stock');
+    await goTo(page, 'Inventory');
     await goTo(page, 'Billing');
 
     // Still there, with the quantity that was typed.
@@ -841,7 +848,9 @@ test.describe('the client redesign, end to end', () => {
 
     // The sections are still reachable and nothing overflows sideways.
     const nav = page.getByRole('navigation', { name: 'Sections' });
-    await expect(nav.getByRole('button', { name: 'Stock', exact: true })).toBeVisible();
+    await expect(
+      nav.getByRole('button', { name: 'Inventory', exact: true }),
+    ).toBeVisible();
     await expect(page.getByRole('table', { name: /Bill items/i })).toBeVisible();
     const sideways = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,

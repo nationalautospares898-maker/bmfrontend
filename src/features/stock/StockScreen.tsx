@@ -5,28 +5,45 @@
  * is running out, and why is this number what it is. So it is a list, a low-stock
  * filter, and a movement history — nothing else.
  *
- * **There is no way to set a quantity here, by design.** FR-INV-002 makes the ledger the
- * only writer and every change a reasoned movement, so the control is "Adjust", it asks
- * for a signed change and a reason, and it refuses an empty reason. A screen with a
- * quantity box would let someone type over a discrepancy instead of recording it, and
- * the discrepancy is the thing worth keeping.
+ * **Nothing here overwrites a quantity.** FR-INV-002 makes the ledger the only writer and
+ * every change a reasoned movement. The pencil beside a quantity takes what was counted
+ * (owner request, 2026-12-24) and records the *difference* as a correction naming both
+ * figures, so the discrepancy is kept rather than typed over. "Adjust" is for a change
+ * that needs explaining: it asks for a signed change and a reason.
  *
  * The adjustment dialog also shows the resulting balance before committing, because
  * "decrease by 3" and "set to 3" are easy to confuse and only one of them is on offer.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { inventory } from '@/api/endpoints';
+import { catalog, inventory } from '@/api/endpoints';
 import { ApiError, describeError } from '@/api/errors';
-import type { StockBalance, StockMovement } from '@/api/types';
+import type {
+  DeletedProducts,
+  StockBalance,
+  StockMovement,
+  WaitingItem,
+} from '@/api/types';
 import { Busy, Button, Dialog, Field, Panel } from '@/components/primitives';
 import { uuidv7 } from '@/lib/ids';
 import { formatQuantity, parseMoney, tryParseMoney } from '@/lib/money';
 import { normalizeName, normalizeSku } from '@/lib/normalize';
-import { COMMON, ERRORS, STOCK, STOCK_COUNT } from '@/lib/strings';
+import {
+  COMMON,
+  DELETED_ITEMS,
+  ERRORS,
+  LOCATIONS,
+  STOCK,
+  STOCK_COUNT,
+} from '@/lib/strings';
+import { showToast } from '@/lib/toast';
+import { DeletedItemsView } from './DeletedItemsView';
+import { EditFigure } from './EditFigure';
+import { LocationsView } from './locations/LocationsView';
 import { isLow } from './lowStock';
 import { MovementReport } from './MovementReport';
+import { NewItemsView } from './NewItemsView';
 import { StockCountScreen } from './StockCountScreen';
 import { StockSheet } from './StockSheet';
 
@@ -63,6 +80,7 @@ const MOVEMENT_LABELS: Record<string, string> = {
  * purchase ledger — and `source_type` is what tells them apart.
  */
 function movementLabel(movement: StockMovement): string {
+  if (movement.source_type === 'counter_sale') return STOCK.movementCounterSale;
   if (movement.source_type === 'stock_entry') {
     return movement.reason === 'opening' ? 'Opening stock' : 'Stock received';
   }
@@ -86,10 +104,53 @@ export interface StockScreenProps {
    * day, and the report would open on the wrong one (FE-E-3).
    */
   businessDate: string;
+  /**
+   * `catalog.write` — whether the godam tree may be rearranged.
+   *
+   * Narrower than `canAddStock`, which also needs `inventory.adjust` because the stock
+   * sheet moves stock. Arranging a godam moves none, so it asks for less (`CLAUDE.md
+   * §5` rule 12 still applies: the server re-checks).
+   */
+  canEditLocations: boolean;
+  /**
+   * `catalog.write`. Without it there is no pencil beside a price, no Delete button and
+   * no Deleted items tab.
+   */
+  canEditItems: boolean;
+  /**
+   * The tab to open on. `Where it is kept` unless told otherwise (owner request,
+   * 2026-12-24); a low-stock alert asks for the list, which is where the figures are.
+   */
+  initialView?: StockView;
+  /** The location picker searches the catalog, which falls back to the Dexie cache. */
+  online: boolean;
 }
 
-export function StockScreen({ canAdjust, canAddStock, businessDate }: StockScreenProps) {
-  const [rows, setRows] = useState<StockBalance[] | null>(null);
+export function StockScreen({
+  canAdjust,
+  canAddStock,
+  businessDate,
+  canEditLocations,
+  canEditItems,
+  online,
+  initialView = 'locations',
+}: StockScreenProps) {
+  /**
+   * Which question this screen is answering.
+   *
+   * `items` is the list that has always been here — what do I have, what is running
+   * out. `locations` is the godam tree — where do I find it. `new` is what was created
+   * while billing and has not been added to stock yet. `deleted` is what can still be
+   * brought back. All read the same ledger figures, so they can never disagree about a quantity; they differ only in how the
+   * shop is arranged on screen.
+   *
+   * Local UI state, never persisted: which tab was open is not something a counter PC
+   * should remember across a shift.
+   */
+  const [view, setView] = useState<StockView>(initialView);
+  const [allRows, setRows] = useState<StockBalance[] | null>(null);
+  const [newItems, setNewItems] = useState<WaitingItem[] | null>(null);
+  const [newItemsError, setNewItemsError] = useState<string | null>(null);
   const [lowOnly, setLowOnly] = useState(false);
   const [filter, setFilter] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -110,26 +171,136 @@ export function StockScreen({ canAdjust, canAddStock, businessDate }: StockScree
    */
   const [quickAdjustingId, setQuickAdjustingId] = useState<string | null>(null);
   const [quickAdjustError, setQuickAdjustError] = useState<string | null>(null);
+  /** `null` until loaded. */
+  const [deleted, setDeleted] = useState<DeletedProducts | null>(null);
+  const [deletedError, setDeletedError] = useState<string | null>(null);
+  /** The last delete or restore, for the confirmation and its Undo. */
+  const [change, setChange] = useState<{
+    kind: 'deleted' | 'restored';
+    item: { product_id: string; name: string };
+  } | null>(null);
+  const [changeError, setChangeError] = useState<string | null>(null);
+  const changing = useRef(false);
+  const changeNotice = useRef<HTMLDivElement>(null);
 
-  const load = useCallback(async () => {
-    setRows(null);
-    setError(null);
+  /** `quiet` keeps the list on screen while it reloads, so nobody loses their place. */
+  const load = useCallback(
+    async (quiet = false) => {
+      if (!quiet) setRows(null);
+      setError(null);
+      try {
+        const response = await inventory.balances({ low_stock_only: lowOnly });
+        setRows(response.items);
+      } catch (caught) {
+        if (!quiet) setRows([]);
+        setError(
+          caught instanceof ApiError
+            ? describeError(caught.code).message
+            : ERRORS.unexpected,
+        );
+      }
+    },
+    [lowOnly],
+  );
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  /** Separate from `load`, so neither list can keep the other off the screen. */
+  const loadNewItems = useCallback(async () => {
+    setNewItemsError(null);
     try {
-      const response = await inventory.balances({ low_stock_only: lowOnly });
-      setRows(response.items);
+      setNewItems((await inventory.newItems()).items);
     } catch (caught) {
-      setRows([]);
-      setError(
+      setNewItems((current) => current ?? []);
+      setNewItemsError(
         caught instanceof ApiError
           ? describeError(caught.code).message
           : ERRORS.unexpected,
       );
     }
-  }, [lowOnly]);
+  }, []);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void loadNewItems();
+  }, [loadNewItems]);
+
+  const loadDeleted = useCallback(async () => {
+    if (!canEditItems) return;
+    setDeletedError(null);
+    try {
+      setDeleted(await catalog.deleted());
+    } catch (caught) {
+      setDeletedError(
+        caught instanceof ApiError
+          ? describeError(caught.code).message
+          : ERRORS.unexpected,
+      );
+    }
+  }, [canEditItems]);
+
+  useEffect(() => {
+    void loadDeleted();
+  }, [loadDeleted]);
+
+  /**
+   * Delete or restore one item. **No "are you sure?"**: deleting loses nothing, and the
+   * Undo beside the confirmation is quicker than answering a question every time.
+   */
+  async function changeItem(
+    kind: 'deleted' | 'restored',
+    item: { product_id: string; name: string },
+  ): Promise<void> {
+    if (changing.current) return;
+    changing.current = true;
+    setChange(null);
+    setChangeError(null);
+    try {
+      if (kind === 'deleted') {
+        await catalog.deactivate(item.product_id);
+        // Taken off in place, so the list does not blink and lose its scroll position.
+        const others = (row: { product_id: string }) =>
+          row.product_id !== item.product_id;
+        setRows((current) => current?.filter(others) ?? current);
+        setNewItems((current) => current?.filter(others) ?? current);
+        setSelected((current) => (current && others(current) ? current : null));
+        await loadDeleted();
+      } else {
+        await catalog.restore(item.product_id);
+        await Promise.all([load(), loadNewItems(), loadDeleted()]);
+      }
+      setChange({ kind, item });
+    } catch (caught) {
+      const why =
+        caught instanceof ApiError
+          ? caught.code === 'VALIDATION_ERROR'
+            ? DELETED_ITEMS.tooLate
+            : describeError(caught.code).message
+          : ERRORS.unexpected;
+      setChangeError(DELETED_ITEMS.failed(item.name, why));
+      await loadDeleted();
+    } finally {
+      changing.current = false;
+    }
+  }
+
+  // The button that was pressed went away with its row, so focus moves to what happened.
+  useEffect(() => {
+    if (change) changeNotice.current?.focus();
+  }, [change]);
+
+  /**
+   * The stock list without the new items, which have a list of their own.
+   *
+   * One that has been sold already has a balance row (of nothing), and showing it here
+   * as "0 in stock" would state a count nobody has made.
+   */
+  const rows = useMemo(() => {
+    if (allRows === null || !newItems?.length) return allRows;
+    const waiting = new Set(newItems.map((item) => item.product_id));
+    return allRows.filter((row) => !waiting.has(row.product_id));
+  }, [allRows, newItems]);
 
   /**
    * The inline `[ − ] qty [ + ]` control (owner request, 2026-11-10): a one-unit
@@ -154,7 +325,7 @@ export function StockScreen({ canAdjust, canAddStock, businessDate }: StockScree
         },
         uuidv7(),
       );
-      await load();
+      await load(true);
     } catch (caught) {
       setQuickAdjustError(
         caught instanceof ApiError
@@ -164,6 +335,71 @@ export function StockScreen({ canAdjust, canAddStock, businessDate }: StockScree
     } finally {
       setQuickAdjustingId(null);
     }
+  }
+
+  /** The pencil beside a price. The server records who changed it, from what, to what. */
+  async function savePrice(row: StockBalance, typed: string): Promise<string | null> {
+    const price = tryParseMoney(typed);
+    if (!price?.gt(0) || price.decimalPlaces() > 2) return STOCK.editNeedPrice;
+    try {
+      const saved = await catalog.update(row.product_id, {
+        default_selling_price: price.toString(),
+      });
+      setRows(
+        (current) =>
+          current?.map((other) =>
+            other.product_id === row.product_id
+              ? { ...other, default_selling_price: saved.default_selling_price }
+              : other,
+          ) ?? current,
+      );
+      showToast(STOCK.editPriceSaved(row.name, formatQuantity(price)));
+      return null;
+    } catch (caught) {
+      return caught instanceof ApiError
+        ? describeError(caught.code).message
+        : ERRORS.unexpected;
+    }
+  }
+
+  /**
+   * The pencil beside a quantity: what was counted, recorded as a correction.
+   *
+   * The **difference** is sent, never the total, so a sale made at another counter
+   * between reading the shelf and pressing Save is still taken off.
+   */
+  async function saveQuantity(
+    row: StockBalance,
+    typed: string,
+    key: string,
+  ): Promise<string | null> {
+    const counted = tryParseMoney(typed);
+    if (!counted || counted.lt(0) || counted.decimalPlaces() > 3)
+      return STOCK.editNeedQuantity;
+    const before = parseMoney(row.quantity);
+    const difference = counted.minus(before);
+    if (difference.isZero()) return null;
+    try {
+      await inventory.adjust(
+        {
+          product_id: row.product_id,
+          quantity_delta: difference.toString(),
+          reason_code: difference.gt(0) ? 'adjustment_increase' : 'adjustment_decrease',
+          reason_text: STOCK.editQuantityReason(
+            formatQuantity(before),
+            formatQuantity(counted),
+          ),
+        },
+        key,
+      );
+    } catch (caught) {
+      return caught instanceof ApiError
+        ? describeError(caught.code).message
+        : ERRORS.unexpected;
+    }
+    await load(true);
+    showToast(STOCK.editQuantitySaved(row.name));
+    return null;
   }
 
   /**
@@ -184,222 +420,439 @@ export function StockScreen({ canAdjust, canAddStock, businessDate }: StockScree
 
   return (
     <section className="flex flex-col gap-4">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <h2 className="text-lg font-semibold text-[#232852]">{STOCK.title}</h2>
-        <div className="flex flex-wrap items-end gap-3">
-          {/* The owner's entry point. Primary, and first, because adding stock is what
-              this screen is opened to do. */}
-          {canAddStock ? (
-            <Button
-              variant="primary"
-              onClick={() => {
-                // The previous delivery's confirmation is cleared on the way in. Left
-                // standing it becomes a lie the moment a second sheet is opened —
-                // "Saved 1 item" sitting above a sheet that has saved nothing yet — and
-                // a stale success message is worse than none, because it is the thing a
-                // user checks to know whether their work landed.
-                setSaved(null);
-                setSheetOpen(true);
-              }}
-            >
-              {STOCK.addItems}
-            </Button>
-          ) : null}
-          <Field
-            label={STOCK.filterLabel}
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
-            hint={STOCK.filterHint}
-            className="w-64"
-          />
-          <Button
-            variant={lowOnly ? 'primary' : 'secondary'}
-            aria-pressed={lowOnly}
-            onClick={() => setLowOnly((value) => !value)}
-          >
-            {STOCK.lowStockOnly}
-          </Button>
-          {/* The day's report, alongside the per-product History the table already
-              offers — a second question about the same ledger, not a replacement for
-              the first. */}
-          <Button
-            aria-expanded={reportOpen}
-            onClick={() => setReportOpen((open) => !open)}
-          >
-            {STOCK.reportAction}
-          </Button>
-          {canAdjust ? (
-            <Button variant="secondary" onClick={() => setStockCountOpen(true)}>
-              {STOCK_COUNT.title}
-            </Button>
-          ) : null}
-          <Button onClick={() => void load()}>{COMMON.refresh}</Button>
-        </div>
-      </header>
-
-      {reportOpen ? (
-        <MovementReport
-          businessDate={businessDate}
-          onClose={() => setReportOpen(false)}
-        />
-      ) : null}
-
-      <StockCountScreen
-        open={stockCountOpen}
-        onClose={() => setStockCountOpen(false)}
-        onFinalized={() => void load()}
-      />
-
-      {sheetOpen ? (
-        <StockSheet
-          onClose={() => setSheetOpen(false)}
-          onSaved={(message) => {
-            setSheetOpen(false);
-            setSaved(message);
-            // Reloaded straight away so the new figures — and the low-stock list — are
-            // the ones on screen, not the ones from before the delivery.
-            void load();
+      <div className="flex flex-col gap-2">
+        <h2 className="text-xl font-semibold text-[#232852]">{STOCK.title}</h2>
+        <StockTabs
+          view={view}
+          newCount={newItems?.length ?? 0}
+          deletedCount={canEditItems ? (deleted?.items.length ?? 0) : null}
+          onChange={(next) => {
+            setView(next);
+            setChange(null);
+            setChangeError(null);
+            if (next === 'deleted') void loadDeleted();
+            // Another counter may have created one since this screen was opened.
+            if (next === 'new') void loadNewItems();
           }}
         />
+      </div>
+
+      {change ? (
+        <div ref={changeNotice} tabIndex={-1} className="outline-none">
+          <Panel
+            tone="success"
+            title={
+              change.kind === 'deleted'
+                ? DELETED_ITEMS.deleted(change.item.name)
+                : DELETED_ITEMS.restored(change.item.name)
+            }
+            actions={
+              change.kind === 'deleted' ? (
+                <Button
+                  aria-label={DELETED_ITEMS.undoLabel(change.item.name)}
+                  onClick={() => void changeItem('restored', change.item)}
+                >
+                  {DELETED_ITEMS.undo}
+                </Button>
+              ) : null
+            }
+          >
+            {change.kind === 'deleted'
+              ? DELETED_ITEMS.deletedNext
+              : DELETED_ITEMS.restoredNext}
+          </Panel>
+        </div>
       ) : null}
+      {changeError ? <Panel tone="danger">{changeError}</Panel> : null}
 
-      {saved ? (
-        <Panel tone="success" title={saved}>
-          {STOCK.lowStockRule}
-        </Panel>
-      ) : null}
+      {view === 'deleted' ? (
+        <DeletedItemsView
+          deleted={deleted}
+          error={deletedError}
+          onReload={() => void loadDeleted()}
+          onRestore={(item) => void changeItem('restored', item)}
+        />
+      ) : view === 'locations' ? (
+        <LocationsView canEdit={canEditLocations} online={online} />
+      ) : view === 'new' ? (
+        <NewItemsView
+          items={newItems}
+          error={newItemsError}
+          canAdd={canAddStock}
+          onReload={async () => {
+            await Promise.all([loadNewItems(), load()]);
+          }}
+          onDelete={canEditItems ? (item) => void changeItem('deleted', item) : undefined}
+        />
+      ) : (
+        <>
+          <header className="flex flex-wrap items-end gap-2">
+            <div className="min-w-52 flex-1">
+              <Field
+                label={STOCK.filterLabel}
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+                placeholder={STOCK.filterHint}
+              />
+            </div>
+            {/* The owner's entry point, and the one primary action: adding stock is what
+                this screen is opened to do. */}
+            {canAddStock ? (
+              <Button
+                variant="primary"
+                onClick={() => {
+                  // The previous delivery's confirmation is cleared on the way in. Left
+                  // standing it becomes a lie the moment a second sheet is opened —
+                  // "Saved 1 item" sitting above a sheet that has saved nothing yet — and
+                  // a stale success message is worse than none, because it is the thing a
+                  // user checks to know whether their work landed.
+                  setSaved(null);
+                  setSheetOpen(true);
+                }}
+              >
+                {STOCK.addItems}
+              </Button>
+            ) : null}
+            <Button
+              variant={lowOnly ? 'primary' : 'secondary'}
+              aria-pressed={lowOnly}
+              onClick={() => setLowOnly((value) => !value)}
+            >
+              {STOCK.lowStockOnly}
+            </Button>
+            {/* The day's report, alongside the per-product History the table already
+                offers — a second question about the same ledger, not a replacement for
+                the first. */}
+            <Button
+              aria-expanded={reportOpen}
+              onClick={() => setReportOpen((open) => !open)}
+            >
+              {STOCK.reportAction}
+            </Button>
+            {canAdjust ? (
+              <Button variant="secondary" onClick={() => setStockCountOpen(true)}>
+                {STOCK_COUNT.title}
+              </Button>
+            ) : null}
+            <Button onClick={() => void Promise.all([load(), loadNewItems()])}>
+              {COMMON.refresh}
+            </Button>
+          </header>
 
-      {error ? <Panel tone="danger">{error}</Panel> : null}
-      {quickAdjustError ? <Panel tone="danger">{quickAdjustError}</Panel> : null}
+          {reportOpen ? (
+            <MovementReport
+              businessDate={businessDate}
+              onClose={() => setReportOpen(false)}
+            />
+          ) : null}
 
-      {/* The low-stock section, always visible rather than behind the filter: the owner
+          <StockCountScreen
+            open={stockCountOpen}
+            onClose={() => setStockCountOpen(false)}
+            onFinalized={() => void load()}
+          />
+
+          {sheetOpen ? (
+            <StockSheet
+              onClose={() => setSheetOpen(false)}
+              onSaved={(message) => {
+                setSheetOpen(false);
+                setSaved(message);
+                // Reloaded straight away so the new figures — and the low-stock list — are
+                // the ones on screen, not the ones from before the delivery. A sheet row
+                // can also be a new item's first count, which takes it off that list.
+                void Promise.all([load(), loadNewItems()]);
+              }}
+            />
+          ) : null}
+
+          {saved ? (
+            <Panel tone="success" title={saved}>
+              {STOCK.lowStockRule}
+            </Panel>
+          ) : null}
+
+          {error ? <Panel tone="danger">{error}</Panel> : null}
+          {quickAdjustError ? <Panel tone="danger">{quickAdjustError}</Panel> : null}
+
+          {/* The low-stock section, always visible rather than behind the filter: the owner
           asked for items below their own minimum to be easy to spot. Driven from the same
           rows the table renders, so the two can never disagree. */}
-      {rows !== null && !lowOnly ? <LowStockSection rows={rows} /> : null}
+          {rows !== null && !lowOnly ? <LowStockSection rows={rows} /> : null}
 
-      {visible === null ? (
-        <Busy label={COMMON.loading} />
-      ) : visible.length === 0 ? (
-        // An empty list is never a blank screen: it says which of the two reasons it is.
-        <Panel tone="info">
-          {rows && rows.length === 0
-            ? lowOnly
-              ? STOCK.emptyNoLowStock
-              : STOCK.emptyNoStock
-            : STOCK.emptyNoMatch}
-        </Panel>
-      ) : (
-        <table className="w-full border-collapse text-sm">
-          <caption className="sr-only">{STOCK.tableCaption}</caption>
-          <thead>
-            <tr className="border-b border-slate-300 text-left">
-              <th scope="col" className="py-2">
-                {STOCK.colItem}
-              </th>
-              <th scope="col" className="py-2 text-right">
-                {STOCK.colPrice}
-              </th>
-              <th scope="col" className="py-2 text-right">
-                {STOCK.colMinQty}
-              </th>
-              <th scope="col" className="py-2 text-right">
-                {STOCK.colQuantity}
-              </th>
-              <th scope="col" className="py-2">
-                {COMMON.actions}
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {visible.map((row) => {
-              const quantity = parseMoney(row.quantity);
-              const reorder = row.reorder_level ? parseMoney(row.reorder_level) : null;
-              return (
-                <tr key={row.product_id} className="border-b border-slate-100">
-                  <td className="py-2">
-                    {row.name}
-                    {row.sku ? (
-                      <span className="ml-2 text-xs text-slate-500">{row.sku}</span>
-                    ) : null}
-                  </td>
-                  <td className="py-2 text-right tabular-nums">
-                    {row.default_selling_price
+          {visible === null ? (
+            <Busy label={COMMON.loading} />
+          ) : visible.length === 0 ? (
+            // An empty list is never a blank screen: it says which of the two reasons it is.
+            <Panel tone="info">
+              {rows && rows.length === 0
+                ? lowOnly
+                  ? STOCK.emptyNoLowStock
+                  : STOCK.emptyNoStock
+                : STOCK.emptyNoMatch}
+            </Panel>
+          ) : (
+            <div className="overflow-x-auto rounded-lg border border-slate-300 bg-white">
+              <table className="w-full border-collapse text-base">
+                <caption className="sr-only">{STOCK.tableCaption}</caption>
+                <thead className="bg-slate-100 text-sm text-slate-700">
+                  <tr className="border-b border-slate-300 text-left">
+                    <th scope="col" className="px-3 py-2">
+                      {STOCK.colItem}
+                    </th>
+                    {/* Clears the pencil, so the heading sits over the figures. */}
+                    <th
+                      scope="col"
+                      className={`py-2 pl-3 text-right ${canEditItems ? 'pr-14' : 'pr-3'}`}
+                    >
+                      {STOCK.colPrice}
+                    </th>
+                    <th scope="col" className="px-3 py-2 text-right">
+                      {STOCK.colMinQty}
+                    </th>
+                    <th scope="col" className="px-3 py-2 text-center">
+                      {STOCK.colQuantity}
+                    </th>
+                    <th scope="col" className="px-3 py-2 text-right">
+                      {COMMON.actions}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visible.map((row) => {
+                    const quantity = parseMoney(row.quantity);
+                    const reorder = row.reorder_level
+                      ? parseMoney(row.reorder_level)
+                      : null;
+                    const price = row.default_selling_price
                       ? formatQuantity(parseMoney(row.default_selling_price))
-                      : '—'}
-                  </td>
-                  <td className="py-2 text-right text-slate-600 tabular-nums">
-                    {reorder === null ? STOCK.noReorderLevel : formatQuantity(reorder)}
-                  </td>
-                  <td className="py-2 text-right font-medium tabular-nums">
-                    {canAdjust ? (
-                      <div className="flex items-center justify-end gap-2">
-                        <Button
-                          variant="secondary"
-                          aria-label={STOCK.quickDecrease(row.name)}
-                          disabled={quickAdjustingId !== null || quantity.lte(0)}
-                          onClick={() => void quickAdjust(row, -1)}
-                        >
-                          −
-                        </Button>
-                        <span
-                          className="min-w-10 text-center"
-                          data-testid="stock-quantity"
-                        >
-                          {formatQuantity(quantity)}
-                        </span>
-                        <Button
-                          variant="secondary"
-                          aria-label={STOCK.quickIncrease(row.name)}
-                          disabled={quickAdjustingId !== null}
-                          onClick={() => void quickAdjust(row, 1)}
-                        >
-                          +
-                        </Button>
-                      </div>
-                    ) : (
-                      formatQuantity(quantity)
-                    )}
-                    {isLow(row) ? (
-                      // Words, not just a colour (NFR-FE-UX-007).
-                      <span className="ml-2 rounded bg-amber-100 px-1 text-xs text-amber-900">
-                        {STOCK.lowBadge}
-                      </span>
-                    ) : null}
-                  </td>
-                  <td className="py-2">
-                    <div className="flex gap-2">
-                      <Button variant="quiet" onClick={() => setSelected(row)}>
-                        {STOCK.viewHistory}
-                      </Button>
-                      {canAdjust ? (
-                        <Button variant="quiet" onClick={() => setAdjusting(row)}>
-                          {STOCK.adjust}
-                        </Button>
-                      ) : null}
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+                      : '';
+                    return (
+                      <tr
+                        key={row.product_id}
+                        className="border-b border-slate-200 last:border-b-0 hover:bg-slate-50"
+                      >
+                        <td className="px-3 py-1">
+                          <span className="font-medium">{row.name}</span>
+                          {isLow(row) ? (
+                            // Words, not just a colour (NFR-FE-UX-007).
+                            <span className="ml-2 whitespace-nowrap rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-900">
+                              {STOCK.lowBadge}
+                            </span>
+                          ) : null}
+                          {row.sku ? (
+                            <span className="block text-xs text-slate-600">
+                              {row.sku}
+                            </span>
+                          ) : null}
+                        </td>
+                        <td className="px-3 py-1 text-right tabular-nums">
+                          {canEditItems ? (
+                            <EditFigure
+                              label={STOCK.editPrice(row.name)}
+                              value={price}
+                              onSave={(typed) => savePrice(row, typed)}
+                            >
+                              <span>{price || '—'}</span>
+                            </EditFigure>
+                          ) : (
+                            price || '—'
+                          )}
+                        </td>
+                        <td className="px-3 py-1 text-right text-slate-600 tabular-nums">
+                          {reorder === null
+                            ? STOCK.noReorderLevel
+                            : formatQuantity(reorder)}
+                        </td>
+                        <td className="px-3 py-1 text-center font-medium tabular-nums">
+                          {canAdjust ? (
+                            <EditFigure
+                              label={STOCK.editQuantity(row.name)}
+                              value={formatQuantity(quantity)}
+                              disabled={quickAdjustingId !== null}
+                              onSave={(typed, key) => saveQuantity(row, typed, key)}
+                            >
+                              <span className="inline-flex items-center rounded border border-slate-300 bg-white">
+                                <StepButton
+                                  label={STOCK.quickDecrease(row.name)}
+                                  disabled={quickAdjustingId !== null || quantity.lte(0)}
+                                  onClick={() => void quickAdjust(row, -1)}
+                                >
+                                  −
+                                </StepButton>
+                                <span
+                                  className="min-w-12 px-1 text-center"
+                                  data-testid="stock-quantity"
+                                >
+                                  {formatQuantity(quantity)}
+                                </span>
+                                <StepButton
+                                  label={STOCK.quickIncrease(row.name)}
+                                  disabled={quickAdjustingId !== null}
+                                  onClick={() => void quickAdjust(row, 1)}
+                                >
+                                  +
+                                </StepButton>
+                              </span>
+                            </EditFigure>
+                          ) : (
+                            formatQuantity(quantity)
+                          )}
+                        </td>
+                        <td className="px-3 py-1">
+                          <div className="flex justify-end gap-1">
+                            <Button
+                              variant="quiet"
+                              className="min-h-10! px-2! text-sm!"
+                              onClick={() => setSelected(row)}
+                            >
+                              {STOCK.viewHistory}
+                            </Button>
+                            {canAdjust ? (
+                              <Button
+                                variant="quiet"
+                                className="min-h-10! px-2! text-sm!"
+                                onClick={() => setAdjusting(row)}
+                              >
+                                {STOCK.adjust}
+                              </Button>
+                            ) : null}
+                            {canEditItems ? (
+                              <Button
+                                variant="danger"
+                                className="min-h-10! px-2! text-sm!"
+                                aria-label={DELETED_ITEMS.deleteLabel(row.name)}
+                                onClick={() => void changeItem('deleted', row)}
+                              >
+                                {DELETED_ITEMS.delete}
+                              </Button>
+                            ) : null}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {selected ? (
+            <MovementHistory product={selected} onClose={() => setSelected(null)} />
+          ) : null}
+
+          {adjusting ? (
+            <AdjustDialog
+              product={adjusting}
+              onClose={() => setAdjusting(null)}
+              onDone={() => {
+                setAdjusting(null);
+                void load();
+              }}
+            />
+          ) : null}
+        </>
       )}
-
-      {selected ? (
-        <MovementHistory product={selected} onClose={() => setSelected(null)} />
-      ) : null}
-
-      {adjusting ? (
-        <AdjustDialog
-          product={adjusting}
-          onClose={() => setAdjusting(null)}
-          onDone={() => {
-            setAdjusting(null);
-            void load();
-          }}
-        />
-      ) : null}
     </section>
+  );
+}
+
+/** One end of the `[ − ] qty [ + ]` control. */
+function StepButton({
+  label,
+  disabled,
+  onClick,
+  children,
+}: {
+  label: string;
+  disabled: boolean;
+  onClick: () => void;
+  children: string;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      disabled={disabled}
+      onClick={onClick}
+      className="h-10 w-10 text-lg leading-none text-[#232852] hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#232852] disabled:cursor-not-allowed disabled:text-slate-400"
+    >
+      {children}
+    </button>
+  );
+}
+
+// --- the views ----------------------------------------------------------------
+
+/**
+ * `Where it is kept` / `All items` / `New items` / `Deleted items`.
+ *
+ * A real tab strip rather than two buttons: `role="tablist"` with `aria-selected` is
+ * what tells a screen reader these are views of one screen and which is showing.
+ * The labels carry the state too, so it is never conveyed by the underline alone
+ * (`CLAUDE.md §10`).
+ */
+export type StockView = 'items' | 'new' | 'locations' | 'deleted';
+
+function StockTabs({
+  view,
+  newCount,
+  deletedCount,
+  onChange,
+}: {
+  view: StockView;
+  /** Shown on the tab, so work waiting there is visible without opening it. */
+  newCount: number;
+  /** `null` hides the tab: this person can neither delete nor restore. */
+  deletedCount: number | null;
+  onChange: (next: StockView) => void;
+}) {
+  const tabs = [
+    { key: 'locations' as const, label: LOCATIONS.tabByLocation },
+    { key: 'items' as const, label: LOCATIONS.tabAllItems },
+    {
+      key: 'new' as const,
+      label:
+        newCount > 0 ? `${LOCATIONS.tabNewItems} (${newCount})` : LOCATIONS.tabNewItems,
+    },
+    ...(deletedCount === null
+      ? []
+      : [
+          {
+            key: 'deleted' as const,
+            label:
+              deletedCount > 0
+                ? `${LOCATIONS.tabDeleted} (${deletedCount})`
+                : LOCATIONS.tabDeleted,
+          },
+        ]),
+  ];
+  return (
+    <div
+      role="tablist"
+      aria-label={STOCK.title}
+      className="flex flex-wrap gap-1 border-b border-slate-300"
+    >
+      {tabs.map((tab) => {
+        const selected = view === tab.key;
+        return (
+          <button
+            key={tab.key}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            onClick={() => onChange(tab.key)}
+            className={`-mb-px min-h-11 rounded-t border-b-2 px-4 py-2 text-base font-medium ${
+              selected
+                ? 'border-[#232852] text-[#232852]'
+                : 'border-transparent text-slate-600 hover:text-[#232852]'
+            }`}
+          >
+            {tab.label}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 

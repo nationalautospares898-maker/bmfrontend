@@ -310,7 +310,7 @@ test.describe('the session survives ordinary use', () => {
 
   test('navigating repeatedly between screens keeps the session', async ({ page }) => {
     await signIn(page);
-    for (const screen of ['Daily Bills', 'Customers', 'Stock', 'Billing']) {
+    for (const screen of ['Daily Bills', 'Customers', 'Inventory', 'Billing']) {
       await openScreen(page, screen);
       await expect(page.getByRole('main')).toBeVisible();
     }

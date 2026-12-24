@@ -83,9 +83,8 @@ export interface BillGridProps {
   online: boolean;
   /** `billing.price.override`. Without it the Price cell is read-only, not hidden. */
   canOverridePrice: boolean;
-  /** `catalog.write`. Gates the Item cell's "Add New Item to Stock" affordance. */
+  /** `catalog.create` or `catalog.write`. Lets the Item cell add a brand-new item. */
   canCreateProduct: boolean;
-  /** `catalog.write` + `inventory.adjust`. Lets a new item declare its opening stock. */
   onAddProduct: (
     hit: SearchHit,
     rowIndex: number,
@@ -158,13 +157,17 @@ export function BillGrid({
    * `lines` itself, rather than firing once on the next paint, is what makes this land
    * reliably rather than focusing a `<div>` the instant before the real input appears.
    */
-  const stayInRowAfterPick = useRef<number | null>(null);
+  /*
+   * A **new item** uses the same hand-off and lands on Price instead: it is the one thing
+   * nobody has said yet. From there `Enter` carries on to the next row's Item cell.
+   */
+  const stayInRowAfterPick = useRef<GridFocus | null>(null);
   useEffect(() => {
-    const row = stayInRowAfterPick.current;
-    if (row === null) return;
-    if (!lines[row]) return;
+    const target = stayInRowAfterPick.current;
+    if (target === null) return;
+    if (!lines[target.row]) return;
     stayInRowAfterPick.current = null;
-    const selector = `[data-cell="${row}-quantity"]`;
+    const selector = `[data-cell="${target.row}-${target.column}"]`;
     const element = container.current?.querySelector<HTMLInputElement>(selector);
     element?.focus();
     element?.select();
@@ -237,7 +240,10 @@ export function BillGrid({
     if (event.key === 'Enter') {
       event.preventDefault();
       input.blur(); // commit through onBlur before the cursor leaves
-      move(step({ row, column }, 'down'));
+      const below = step({ row, column }, 'down');
+      // An empty row has no Quantity or Price to stand in, only its Item cell — so the
+      // last line's `Enter` starts the next item rather than dropping focus nowhere.
+      move(lines[below.row] ? below : { row: below.row, column: FIRST_COLUMN });
     } else if (event.key === 'ArrowDown') {
       event.preventDefault();
       move(step({ row, column }, 'down'));
@@ -392,8 +398,14 @@ export function BillGrid({
                           // its line exists (see `stayInRowAfterPick` above), instead of
                           // `BillPanel`'s `focusItemCell(row + 1)` (which it skips when
                           // `stayInRow` is set — see `addProduct`).
-                          if (opts?.stayInRow) {
-                            stayInRowAfterPick.current = row;
+                          if (hit.isNewItem) {
+                            // The line is appended, whichever empty row was typed in.
+                            stayInRowAfterPick.current = {
+                              row: lines.length,
+                              column: 'price',
+                            };
+                          } else if (opts?.stayInRow) {
+                            stayInRowAfterPick.current = { row, column: 'quantity' };
                           }
                         }}
                         onFocusCell={() => setFocus({ row, column: 'item' })}
@@ -446,12 +458,20 @@ export function BillGrid({
                             id={`price-${line.id}`}
                             data-cell={`${row}-price`}
                             key={`price-${line.id}-${line.unit_price}`}
-                            defaultValue={formatForScreen(parseMoney(line.unit_price))}
+                            // Blank, not `0`: a new item's price is unknown, not free.
+                            defaultValue={
+                              line.new_item && parseMoney(line.unit_price).eq(ZERO)
+                                ? ''
+                                : formatForScreen(parseMoney(line.unit_price))
+                            }
                             inputMode="decimal"
                             // Permission-gated as read-only rather than absent: the figure
                             // still has to be visible, and the server re-checks the
                             // override regardless (§5 rule 12).
-                            disabled={readOnly || !canOverridePrice}
+                            //
+                            // A new item has no price to override yet, so whoever
+                            // was allowed to create it may type its first one.
+                            disabled={readOnly || !(canOverridePrice || line.new_item)}
                             className="w-full bg-transparent px-2 py-1 text-right outline-none focus:bg-white focus:ring-2 focus:ring-inset focus:ring-nas-navy disabled:text-slate-700"
                             onFocus={() => setFocus({ row, column: 'price' })}
                             onBlur={(event) => commitPrice(line, event.target.value)}

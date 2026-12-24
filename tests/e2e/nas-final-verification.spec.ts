@@ -120,7 +120,8 @@ async function addStock(
   page: Page,
   values: { item: string; price: string; min: string; qty: string },
 ): Promise<void> {
-  await goTo(page, 'Stock');
+  await goTo(page, 'Inventory');
+  await page.getByRole('tab', { name: /^All items/ }).click();
   await page.getByRole('button', { name: 'Add Items' }).click();
   await page.getByLabel('Item, row 1', { exact: true }).fill(values.item);
   await page.getByLabel('Price, row 1', { exact: true }).fill(values.price);
@@ -587,7 +588,7 @@ test.describe('NAS-CORRECTION-01..03 — final verification evidence', () => {
       'Daily Bills',
       'Credit Bills',
       'Canceled Bills',
-      'Stock',
+      'Inventory',
       'Customers',
       'Orders',
       'Saving and syncing',

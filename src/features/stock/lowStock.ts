@@ -5,8 +5,26 @@
  * part of this that is easy to get wrong — can be tested without rendering a screen.
  */
 
-import type { StockBalance } from '@/api/types';
 import { parseMoney } from '@/lib/money';
+
+/**
+ * The two fields the rule reads, and nothing else.
+ *
+ * Widened from `StockBalance` on 2026-12-17 so the location view can ask the same
+ * question of a rack's contents, whose rows carry the identical pair under a different
+ * name. Keeping one `isLow` matters more than the parameter type: a second copy of this
+ * comparison is exactly how the `<`/`<=` split happened before.
+ */
+export interface LowStockInput {
+  readonly quantity: string;
+  /**
+   * Absent or `null` means no minimum is set — which is not a minimum of zero.
+   *
+   * `undefined` is spelled out because `exactOptionalPropertyTypes` is on: without it
+   * a caller reading the field off an optional server shape cannot pass it through.
+   */
+  readonly reorder_level?: string | null | undefined;
+}
 
 /**
  * Is this item at or below **its own** minimum?
@@ -31,7 +49,7 @@ import { parseMoney } from '@/lib/money';
  * A product with **no** minimum set is never low. A missing minimum is not a minimum of
  * zero, which is why the screen renders "Not set" for it rather than "0".
  */
-export function isLow(row: StockBalance): boolean {
+export function isLow(row: LowStockInput): boolean {
   if (row.reorder_level === null || row.reorder_level === undefined) return false;
   return parseMoney(row.quantity).lte(parseMoney(row.reorder_level));
 }

@@ -57,7 +57,7 @@ const SECTIONS = [
   'Billing',
   'Daily Bills',
   'Credit Bills',
-  'Stock',
+  'Inventory',
   'Customers',
   'Saving and syncing',
 ] as const;
@@ -257,7 +257,8 @@ test.describe('C. the whole application scrolls, and billing stays fixed', () =>
   }) => {
     await signIn(page);
     await stockUp(page, 24);
-    await goTo(page, 'Stock');
+    await goTo(page, 'Inventory');
+    await page.getByRole('tab', { name: /^All items/ }).click();
 
     await page.getByRole('button', { name: 'Add Items' }).click();
     const save = page.getByRole('button', { name: /^Save/ }).first();
@@ -384,7 +385,8 @@ test.describe('B. the keyboard reaches everything, and breaks nothing', () => {
 
   test('Space activates a focused button', async ({ page }) => {
     await signIn(page);
-    await goTo(page, 'Stock');
+    await goTo(page, 'Inventory');
+    await page.getByRole('tab', { name: /^All items/ }).click();
     const addItems = page.getByRole('button', { name: 'Add Items' });
     await addItems.focus();
     await page.keyboard.press(' ');

@@ -56,13 +56,20 @@ import { ApiError, describeError } from '@/api/errors';
 import type { Invoice } from '@/api/types';
 import type { LocalDraftLine } from '@/db/schema';
 import { uuidv7 } from '@/lib/ids';
-import { formatForScreen, parseMoney, previewTotal, tryParseMoney } from '@/lib/money';
+import {
+  formatForScreen,
+  parseMoney,
+  previewTotal,
+  quantityIncrease,
+  tryParseMoney,
+} from '@/lib/money';
 import { BILLING, COMMON, CREDIT, EDIT_BILL, ERRORS } from '@/lib/strings';
 import { Busy, Button, Field, Panel } from '@/components/primitives';
 import { BillGrid } from './BillGrid';
 import { lineTotal } from './draftStore';
 import { MechanicPicker } from './MechanicPicker';
 import type { SearchHit } from './ItemCell';
+import { mayBeNewItemRefusal, prepareNewItems, unpricedNewItem } from './newItems';
 
 function toLines(invoice: Invoice): LocalDraftLine[] {
   return invoice.items.map((item) => ({
@@ -82,6 +89,29 @@ function toLines(invoice: Invoice): LocalDraftLine[] {
     known_stock: null,
     stock_as_of: null,
   }));
+}
+
+/** What this edit takes from stock over and above what the bill already took. */
+function addedPieces(
+  invoice: Invoice,
+  lines: readonly LocalDraftLine[],
+): Array<Pick<LocalDraftLine, 'product_id' | 'quantity' | 'unit_price'>> {
+  const latest = new Map(lines.map((line) => [line.product_id, line]));
+  return [...latest.values()]
+    .map((line) => ({
+      product_id: line.product_id,
+      unit_price: line.unit_price,
+      increase: quantityIncrease(
+        invoice.items
+          .filter((item) => item.product_id === line.product_id)
+          .map((item) => String(item.quantity)),
+        lines
+          .filter((other) => other.product_id === line.product_id)
+          .map((other) => other.quantity),
+      ),
+    }))
+    .filter(({ increase }) => increase.gt(0))
+    .map(({ increase, ...line }) => ({ ...line, quantity: increase.toFixed(3) }));
 }
 
 export interface EditCreditBillGridProps {
@@ -168,6 +198,7 @@ export function EditCreditBillGrid({
         discount_percent: '0.000',
         known_stock: hit.stock,
         stock_as_of: hit.stockAsOf,
+        ...(hit.isNewItem ? { new_item: true } : {}),
       },
     ]);
   }
@@ -208,6 +239,14 @@ export function EditCreditBillGrid({
         return;
       }
     }
+    const unpriced = unpricedNewItem(lines);
+    if (unpriced) {
+      setError({
+        code: 'VALIDATION',
+        message: BILLING.newItemNeedsPrice(unpriced.product_name),
+      });
+      return;
+    }
     if (oversellApproved && (!canOverrideOversell || oversellReason.trim().length < 10)) {
       return;
     }
@@ -217,28 +256,42 @@ export function EditCreditBillGrid({
     setBusy(true);
     setError(null);
     try {
-      await invoices.amend(
-        invoice.id,
-        {
-          expected_version: invoice.version,
-          reason: reason.trim(),
-          lines: lines.map((line) => ({
-            product_id: line.product_id,
-            quantity: line.quantity,
-            unit_price: line.unit_price,
-          })),
-          header: {
-            mechanic_name: mechanic.trim() || null,
-            vehicle_number: vehicle.trim() || null,
-            phone: phone.trim() || null,
-            notes: notes.trim() || null,
+      const send = () =>
+        invoices.amend(
+          invoice.id,
+          {
+            expected_version: invoice.version,
+            reason: reason.trim(),
+            lines: lines.map((line) => ({
+              product_id: line.product_id,
+              quantity: line.quantity,
+              unit_price: line.unit_price,
+            })),
+            header: {
+              mechanic_name: mechanic.trim() || null,
+              vehicle_number: vehicle.trim() || null,
+              phone: phone.trim() || null,
+              notes: notes.trim() || null,
+            },
+            ...(canOverrideOversell && oversellApproved
+              ? { oversell_reason: oversellReason.trim() }
+              : {}),
           },
-          ...(canOverrideOversell && oversellApproved
-            ? { oversell_reason: oversellReason.trim() }
-            : {}),
-        },
-        key.current,
-      );
+          key.current,
+        );
+      try {
+        await send();
+      } catch (refusal) {
+        // The same second attempt a new bill gets (see `newItems.ts`), for the pieces
+        // this edit *adds*. A refused edit wrote nothing, so the key is still unused.
+        const mayRetry =
+          canCreateProduct &&
+          refusal instanceof ApiError &&
+          mayBeNewItemRefusal(refusal.code) &&
+          (await prepareNewItems(addedPieces(invoice, lines)));
+        if (!mayRetry) throw refusal;
+        await send();
+      }
       key.current = uuidv7();
       onSaved();
       onClose();

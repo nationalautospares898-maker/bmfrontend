@@ -35,8 +35,9 @@
  * * It appears **only with `catalog.write`**, the permission that already governs
  *   creating a product. A cashier without it sees no dead button, following the same
  *   rule the cancel action does: a control that is sometimes a 403 is worse than none.
- * * It creates a **catalogue entry only**. No stock movement is written, because none
- *   happened — see `NewItemDialog`.
+ * * It asks **nothing** (owner request, 2026-12-23). The item goes on the bill at once
+ *   and the cursor lands in its Price cell; no stock is claimed, and the Stock screen's
+ *   "New items" list keeps it until somebody adds it properly — see `newItems.ts`.
  *
  * Physical arrivals are still recorded on the Stock screen, which remains the only place
  * that writes a receipt movement.
@@ -44,13 +45,12 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
-import { catalog } from '@/api/endpoints';
+import { catalog, inventory } from '@/api/endpoints';
 import { ApiError, describeError } from '@/api/errors';
 import * as catalogCache from '@/db/catalogCache';
 import type { Product } from '@/api/types';
 import type { LocalDraftLine } from '@/db/schema';
 import { BILLING } from '@/lib/strings';
-import { NewItemDialog } from './NewItemDialog';
 
 const DEBOUNCE_MS = 120;
 
@@ -75,6 +75,8 @@ export interface SearchHit {
    * a trigram match came to be indistinguishable from an exact one.
    */
   matchKind: string | null;
+  /** Just created from this cell, so its price still has to be typed. */
+  isNewItem?: boolean;
 }
 
 /**
@@ -160,14 +162,10 @@ export interface ItemCellProps {
   online: boolean;
   readOnly: boolean;
   /**
-   * `catalog.write`. Without it the "Add New Item to Stock" affordance is not offered,
+   * `catalog.create` or `catalog.write`. Without it adding a new item is not offered,
    * because the server would refuse the creation.
    */
   canCreateProduct: boolean;
-  /**
-   * `catalog.write` + `inventory.adjust`. Lets the create dialog also ask how many are
-   * on the shelf, so the part can be sold immediately — see `NewItemDialog`.
-   */
   onPick: (hit: SearchHit, opts?: { stayInRow?: boolean }) => void;
   onFocusCell: () => void;
   onMove: (direction: 'next' | 'previous' | 'up' | 'down') => void;
@@ -191,13 +189,14 @@ export function ItemCell({
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [usedCache, setUsedCache] = useState(false);
-  /** Open when the cashier has asked to create the part they just failed to find. */
+  /** The new item is being created. The ref stops a second press before React renders. */
   const [creating, setCreating] = useState(false);
+  const submitting = useRef(false);
   /**
    * A search has **completed** and returned nothing.
    *
    * Distinct from `hits.length === 0`, which is also true before the first search and
-   * while one is in flight — offering "Add New Item to Stock" in either of those states
+   * while one is in flight — offering to add a new item in either of those states
    * would dangle it under the cell while results were still on their way.
    */
   /**
@@ -215,15 +214,6 @@ export function ItemCell({
   const inFlight = useRef<AbortController | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const listId = useId();
-  /**
-   * This cell's own input.
-   *
-   * Held rather than looked up: the dialog used to come back to
-   * `document.querySelector('[data-cell="0-item"]')`, and with three bills on screen
-   * that is three elements — so cancelling the dialog on the middle bill put the caret
-   * in the left one. A ref cannot point at the wrong bill.
-   */
-  const input = useRef<HTMLInputElement | null>(null);
 
   const run = useCallback(
     async (text: string) => {
@@ -314,7 +304,7 @@ export function ItemCell({
   }, [highlighted, listId]);
 
   /**
-   * Whether "Add New Item to Stock" should be on offer right now.
+   * Whether adding a new item should be on offer right now.
    *
    * Every condition is load-bearing: a completed search (not one in flight), that found
    * nothing, from the **server** (not the offline cache), by someone who may create a
@@ -363,6 +353,34 @@ export function ItemCell({
     setOpen(false);
   }
 
+  /**
+   * Create the part that was typed and put it straight on this row.
+   *
+   * No dialog and no fields: the name is already in the cell, and the price is typed in
+   * the bill's own Price cell, where `BillGrid` puts the cursor next. Safe to press
+   * again after a failure — the server matches on the name, so a retry whose first reply
+   * was lost finds the item rather than making a second one.
+   */
+  async function createNewItem(): Promise<void> {
+    if (submitting.current) return;
+    submitting.current = true;
+    setCreating(true);
+    setError(null);
+    try {
+      const created = await inventory.createNewItem(query.trim());
+      pick({ ...fromProduct(created.product), isNewItem: created.awaiting_stock });
+    } catch (caught) {
+      setError(
+        caught instanceof ApiError
+          ? describeError(caught.code).message
+          : BILLING.addMissingItemFailed,
+      );
+    } finally {
+      submitting.current = false;
+      setCreating(false);
+    }
+  }
+
   function onKeyDown(event: React.KeyboardEvent<HTMLInputElement>): void {
     const input = event.currentTarget;
     const listOpen = open && hits.length > 0;
@@ -386,7 +404,7 @@ export function ItemCell({
         // `Enter` must not pick one. What it does instead depends on what is on offer:
         //
         //   * creation is available — take it. This is the owner's path: type
-        //     `Damage Filter`, press Enter, fill two fields, carry on billing, with
+        //     `Damage Filter`, press Enter, type its price, carry on billing, with
         //     `Diesel Filter` sitting in the list untouched.
         //   * creation is not available (offline, no `catalog.write`, a cached list) —
         //     fall through to grid movement, so `Enter` still means "down a row" rather
@@ -401,7 +419,7 @@ export function ItemCell({
         }
         if (offerCreate) {
           event.preventDefault();
-          setCreating(true);
+          void createNewItem();
           return;
         }
       }
@@ -429,10 +447,10 @@ export function ItemCell({
 
     // Nothing was found and this user may create it, so `Enter` means "create the part
     // I just typed" rather than "move down a row". That keeps the keyboard-only path
-    // whole: type the name, press Enter, fill two fields, carry on billing.
+    // whole: type the name, press Enter, type the price, carry on billing.
     if (event.key === 'Enter' && offerCreate) {
       event.preventDefault();
-      setCreating(true);
+      void createNewItem();
       return;
     }
 
@@ -519,7 +537,10 @@ export function ItemCell({
               )}
             </span>
           ) : null}
-          {line.price_source === 'manual_override' ? (
+          {line.new_item ? (
+            // Not "changed": there was no earlier price for it to have changed from.
+            <span className="ml-1 text-amber-800">{BILLING.newItemTag}</span>
+          ) : line.price_source === 'manual_override' ? (
             <span className="ml-1 text-amber-700">changed</span>
           ) : null}
         </span>
@@ -534,10 +555,11 @@ export function ItemCell({
       </label>
       <input
         id={`item-${billId}-${row}`}
-        ref={input}
         data-cell={`${row}-item`}
         value={query}
         disabled={readOnly}
+        readOnly={creating}
+        aria-busy={creating || undefined}
         autoComplete="off"
         role="combobox"
         aria-expanded={open && hits.length > 0}
@@ -631,7 +653,7 @@ export function ItemCell({
             suggestions rather than one of them.
 
             `role="presentation"` because it is not an `option` — picking it does not
-            select a product, it opens the create dialog. Leaving it an `option` would
+            select a product, it creates one. Leaving it an `option` would
             put a thing `Enter` cannot pick into the listbox's own count.
           */}
           {offerCreate ? (
@@ -643,7 +665,7 @@ export function ItemCell({
                 type="button"
                 tabIndex={-1}
                 onMouseDown={(event) => event.preventDefault()}
-                onClick={() => setCreating(true)}
+                onClick={() => void createNewItem()}
                 className="w-full rounded bg-nas-navy px-3 py-2 text-left text-sm font-medium text-white"
               >
                 {BILLING.addMissingItem}
@@ -669,7 +691,7 @@ export function ItemCell({
              */
             tabIndex={-1}
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => setCreating(true)}
+            onClick={() => void createNewItem()}
             className="w-full rounded bg-nas-navy px-3 py-2 text-left text-sm font-medium text-white"
           >
             {BILLING.addMissingItem}
@@ -684,26 +706,6 @@ export function ItemCell({
         >
           {error}
         </p>
-      ) : null}
-
-      {creating ? (
-        <NewItemDialog
-          initialName={query.trim()}
-          onCancel={() => {
-            setCreating(false);
-            // Focus back where it was, or the next `Tab` restarts from the top of the
-            // document — the same hazard `CustomerPicker` documents.
-            input.current?.focus();
-          }}
-          onCreated={(product) => {
-            setCreating(false);
-            // Straight onto the current row, so the bill continues rather than
-            // restarting. `pick` clears the cell and the caller advances focus to
-            // Quantity, exactly as choosing an existing part does — there is
-            // deliberately no second "now find it again" step.
-            pick(fromProduct(product));
-          }}
-        />
       ) : null}
     </div>
   );

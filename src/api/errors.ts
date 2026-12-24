@@ -1,7 +1,7 @@
 /**
  * The error contract, and the exhaustive handling the backend's registry requires.
  *
- * `ErrorCode` mirrors `../bmbackend/docs/API-SPECIFICATION.md §4.2` — **53 codes**. Two
+ * `ErrorCode` mirrors `../bmbackend/docs/API-SPECIFICATION.md §4.2` — **58 codes**. Two
  * of them (`CORRUPT_VERSION`, `SKIPPED_AFTER_EARLIER_FAILURE`) arrive as per-operation
  * outcomes inside a `200` sync batch rather than HTTP errors, and are branched on
  * identically (§4.2a).
@@ -47,6 +47,8 @@ export type ErrorCode =
   | 'EMPTY_SALE'
   // physical stock count (Feature A.6)
   | 'STOCK_COUNT_ALREADY_OPEN'
+  // storage locations (godam > rack > shelf, 2026-12-17; reshaped 2026-12-18)
+  | 'LOCATION_NOT_EMPTY'
   // credit
   | 'CREDIT_CUSTOMER_REQUIRED'
   | 'CREDIT_LIMIT_EXCEEDED'
@@ -182,7 +184,7 @@ export function describeError(code: ErrorCode): ErrorPresentation {
       };
     case 'PRODUCT_INACTIVE':
       return {
-        message: ERRORS.insufficientStock,
+        message: ERRORS.itemDeleted,
         surface: 'inline',
         retryable: false,
         needsResolution: true,
@@ -258,6 +260,16 @@ export function describeError(code: ErrorCode): ErrorPresentation {
       return {
         message:
           'A stock count is already open for this branch. Finish or cancel it first.',
+        surface: 'inline',
+        retryable: false,
+        needsResolution: true,
+      };
+    case 'LOCATION_NOT_EMPTY':
+      // Inline, beside the place being removed. The server also sends `child_count`
+      // and `item_count`, and the location screen renders a sentence from those —
+      // "still has 2 racks in it" — because this generic line cannot know which.
+      return {
+        message: ERRORS.locationNotEmpty,
         surface: 'inline',
         retryable: false,
         needsResolution: true,

@@ -313,7 +313,7 @@ test('a real login reaches the counter with the server-supplied policy', async (
   // tests and `POST /purchases/{id}:confirm` are all untouched — the entry point is
   // withdrawn, the capability is not, and `Stock → Add Items` is the everyday path for
   // goods arriving at the shop.
-  for (const tab of ['Daily Bills', 'Credit Bills', 'Stock', 'Customers']) {
+  for (const tab of ['Daily Bills', 'Credit Bills', 'Inventory', 'Customers']) {
     await expect(page.getByRole('button', { name: tab, exact: true })).toBeVisible();
   }
 });
@@ -654,7 +654,8 @@ test('the back-office screens load real server data', async ({ page }) => {
   await signIn(page);
   const { sku } = await createStockedProduct(page);
 
-  await page.getByRole('button', { name: 'Stock', exact: true }).click();
+  await page.getByRole('button', { name: 'Inventory', exact: true }).click();
+  await page.getByRole('tab', { name: /^All items/ }).click();
   await expect(page.getByText(new RegExp(`E2E Tie Rod ${sku}`)).first()).toBeVisible({
     timeout: 20_000,
   });
@@ -668,14 +669,42 @@ test('the back-office screens load real server data', async ({ page }) => {
   });
 });
 
-test('stock cannot be set to a number anywhere on the Stock screen', async ({ page }) => {
-  // FR-INV-002, against the real screen and the real server: there is no "set to"
-  // control, because a discrepancy is the thing worth keeping.
+test('the pencils change a price and a quantity, each on its own', async ({ page }) => {
+  // FR-INV-002, against the real screen and the real server: a typed count is recorded
+  // as a correction on the ledger, never written over the balance.
   await signIn(page);
-  await createStockedProduct(page);
+  const { sku } = await createStockedProduct(page);
 
-  await page.getByRole('button', { name: 'Stock', exact: true }).click();
-  await expect(page.getByRole('table')).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByLabel(/^set to$/i)).toHaveCount(0);
-  await expect(page.getByPlaceholder(/set .*quantity/i)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Inventory', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'Where it is kept' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await page.getByRole('tab', { name: /^All items/ }).click();
+  const row = page
+    .getByRole('table', { name: /Stock on hand/i })
+    .getByRole('row')
+    .filter({ hasText: sku });
+  await expect(row).toBeVisible({ timeout: 20_000 });
+  const quantity = row.getByTestId('stock-quantity');
+  const before = await quantity.innerText();
+
+  await row.getByRole('button', { name: /^Change the price of/ }).click();
+  await row.getByRole('textbox').fill('375');
+  await row.getByRole('button', { name: 'Save' }).click();
+  await expect(row.getByText('375', { exact: true })).toBeVisible();
+  await expect(quantity).toHaveText(before);
+
+  await row.getByRole('button', { name: /^Change the quantity of/ }).click();
+  await row.getByRole('textbox').fill('17');
+  await page.keyboard.press('Enter');
+  await expect(quantity).toHaveText('17');
+  await expect(row.getByText('375', { exact: true })).toBeVisible();
+
+  await row.getByRole('button', { name: 'History' }).click();
+  const correction = page
+    .getByRole('dialog')
+    .getByRole('row')
+    .filter({ hasText: /Correction/ });
+  await expect(correction.getByRole('cell').last()).toHaveText('17');
 });

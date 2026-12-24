@@ -24,7 +24,8 @@ import { orders as ordersApi } from '@/api/endpoints';
 import { ApiError, describeError } from '@/api/errors';
 import type { Order } from '@/api/types';
 import { uuidv7 } from '@/lib/ids';
-import { COMMON } from '@/lib/strings';
+import { COMMON, ORDERS } from '@/lib/strings';
+import { showToast } from '@/lib/toast';
 
 /** A card still being written, with no server id yet. */
 export interface DraftCard {
@@ -109,6 +110,11 @@ export const useOrdersStore = create<OrdersState>((set, get) => ({
         phone: draft.phone || null,
       });
       get().discardDraft(draft.localId);
+      // Raised here rather than off the notification poll: this is the one moment an
+      // order is actually created, which is what the owner asked the confirmation to
+      // mark. The server still writes its own `order_reminder` notification for the
+      // bell — that record is unchanged, it just no longer has a banner in front of it.
+      showToast(ORDERS.created);
       await get().loadPending();
     } catch (caught) {
       set({ error: describe(caught) });

@@ -72,7 +72,15 @@ export const NAV = {
   dailyBills: 'Daily Bills',
   creditBills: 'Credit Bills',
   canceledBills: 'Canceled Bills',
-  stock: 'Stock',
+  /**
+   * The section that holds the stock list, the stock sheet and the godams.
+   *
+   * Renamed from "Stock" to "Inventory" at the owner's request (2026-12-21). Only the
+   * **navigation label** changed: the screen's own heading, the ledger, the permissions
+   * and every API path still say `stock`, because they name the quantity rather than the
+   * section — and renaming those would be a far larger change than the owner asked for.
+   */
+  stock: 'Inventory',
   customers: 'Customers',
   orders: 'Orders',
   sync: 'Saving and syncing',
@@ -183,11 +191,11 @@ export const BILLING = {
   mechanicSaveFailed:
     'That mechanic could not be saved for next time. The name is still on this bill.',
 
-  // --- adding a missing item from the bill (owner request, 2026-11-07) ---------
+  // --- adding a missing item from the bill (owner requests, 2026-11-07, 2026-12-23) ---
   //
-  // Offered **only** when the search found nothing and only to a user holding
-  // `catalog.write`. See `ItemCell`'s docstring for why it is gated that tightly.
-  addMissingItem: 'Add New Item to Stock',
+  // One press, no questions: the item goes on the bill and the cursor goes to its price.
+  // Offered only when no result actually names what was typed. See `ItemCell`.
+  addMissingItem: 'Add to this bill as a new item',
   addMissingItemNoMatch: (name: string) => `Nothing in stock matches “${name}”.`,
   /**
    * Shown when the search **did** return something, but nothing that is actually the
@@ -201,23 +209,12 @@ export const BILLING = {
    */
   addMissingItemNotListed: (name: string) =>
     `None of these is “${name}” — the matches above are only suggestions.`,
-  addMissingItemTitle: 'Add a new item to stock',
-  /** Creating a catalogue entry never records a delivery or changes inventory. */
-  addMissingItemIntro:
-    'This creates a catalogue product and puts it on this bill. It records no stock. ' +
-    'If stock is short, an owner or manager can choose an audited oversell override.',
-  addMissingItemName: 'Item name',
-  addMissingItemPrice: 'Selling price',
-  addMissingItemMinQty: 'Minimum quantity',
-  addMissingItemMinQtyHint: 'Used for the low-stock warning. 10 unless you change it.',
-  addMissingItemSave: 'Create and add to the bill',
-
-  addMissingItemNeedName: 'Enter a name for the item.',
-  addMissingItemNeedPrice: 'Enter a selling price.',
-  /** Stated plainly, because a created product with no stock will read as oversold. */
-  addMissingItemStockNote:
-    'Stock for this item is zero until a delivery is recorded, so completing this bill ' +
-    'may need an oversell override.',
+  addMissingItemFailed: 'The new item could not be added. Press Enter to try again.',
+  /** Beside the name on the bill row, until the bill is completed. */
+  newItemTag: 'new item',
+  newItemNeedsPriceTitle: 'A new item has no price yet',
+  newItemNeedsPrice: (name: string) =>
+    `Type the price for “${name}” in its Price cell, then complete the bill again.`,
   oversellApprovalLabel: 'I approve this sale against insufficient recorded stock',
   oversellApprovalWarning:
     'This does not add stock. The sale will be marked as an authorised oversell, the ' +
@@ -304,6 +301,9 @@ export const ERRORS = {
     'If it still will not start, the shop needs setting up by whoever installed it. ' +
     'Any bills already saved on this computer are safe.',
   insufficientStock: 'There is not enough stock for some items.',
+  itemDeleted:
+    'This item was deleted from stock. Take it off, or restore it under Inventory, ' +
+    'Deleted items.',
   insufficientStockLine: (name: string, requested: string, available: string) =>
     `${name}: you entered ${requested}, only ${available} in stock.`,
   priceChanged:
@@ -329,6 +329,14 @@ export const ERRORS = {
     'Something went wrong and nothing was saved. Try again, and tell the owner if it ' +
     'keeps happening.',
   serviceUnavailable: 'The system is briefly unavailable. Your bill is safe here.',
+  /**
+   * The generic form of `LOCATION_NOT_EMPTY`.
+   *
+   * The location screen prefers `LOCATIONS.removeBlocked`, which names what is inside
+   * from the counts the server sends. This is the fallback for anywhere that has only
+   * the code.
+   */
+  locationNotEmpty: 'Empty this place first — something is still inside it.',
   /** The whole-rupee rule (addendum §3). Never rounded for the user. */
   wholeRupeeRequired: (amount: string) =>
     `${amount} includes paise, which this bill format cannot show. ` +
@@ -393,15 +401,35 @@ export const COMMON = {
 // the stock control says "Adjust", not "Create movement".
 
 export const STOCK = {
-  title: 'Stock',
+  /**
+   * The screen's heading, matched to the navigation label (owner request, 2026-12-21).
+   *
+   * Renamed alongside `NAV.stock`: a sidebar reading "Inventory" above a page headed
+   * "Stock" looks like a half-finished rename rather than two deliberate words. Only
+   * these two labels moved — the table caption, the ledger, the movement report and
+   * every API path still say *stock*, because those name the **quantity**, which the
+   * owner did not rename.
+   */
+  title: 'Inventory',
   filterLabel: 'Find an item',
-  filterHint: 'Part code or name. Separators do not matter.',
+  filterHint: 'Part code or name',
   lowStockOnly: 'Only what is running low',
   tableCaption: 'Stock on hand, with reorder levels',
   // --- the inline +/- control (owner request, 2026-11-10) ---------------------
   quickAdjustReason: 'Quick adjustment from the Stock page',
   quickIncrease: (name: string) => `Increase stock of ${name} by one`,
   quickDecrease: (name: string) => `Decrease stock of ${name} by one`,
+  // --- the pencils (owner request, 2026-12-24) --------------------------------
+  editPrice: (name: string) => `Change the price of ${name}`,
+  editQuantity: (name: string) => `Change the quantity of ${name}`,
+  editSave: 'Save',
+  editNeedPrice: 'Enter a price above zero.',
+  editNeedQuantity: 'Enter how many there are now.',
+  editPriceSaved: (name: string, price: string) => `${name} is now priced at ${price}`,
+  editQuantitySaved: (name: string) => `Stock of ${name} updated`,
+  /** Kept in the audit record with the correction it explains. */
+  editQuantityReason: (before: string, after: string) =>
+    `Changed on the Inventory page from ${before} to ${after}`,
   colItem: 'Item',
   colQuantity: 'In stock',
   colReorder: 'Reorder at',
@@ -458,7 +486,7 @@ export const STOCK = {
     `In stock ${current} + ${incoming} = ${after}`,
   sheetExistingShort: 'Adds to existing stock',
   sheetAmbiguous: 'More than one item has this name — open Stock and pick the right one.',
-  sheetInactive: 'This item is no longer stocked. Make it active again first.',
+  sheetInactive: 'This item was deleted. Restore it under Deleted items first.',
   sheetNeedRow: 'Fill in at least one row.',
   sheetNeedName: 'Every filled row needs an item name.',
   sheetNeedQty: 'Every filled row needs a Stock Qty above zero.',
@@ -490,6 +518,8 @@ export const STOCK = {
   //
   // The per-product History answers "what happened to this part". This answers the
   // other question the owner asks at closing time: "what moved today?"
+  /** Pieces recorded because a new item was sold before anybody had counted it. */
+  movementCounterSale: 'New item sold on a bill',
   reportAction: 'Stock Movement Report',
   reportTitle: 'Stock movement on one day',
   reportClose: 'Close report',
@@ -548,6 +578,7 @@ export const STOCK = {
           purchase: 'Purchase',
           stock_sheet: "Owner's sheet",
           manual: 'Manual',
+          counter_sale: 'New item on a bill',
         }[sourceType] ?? sourceType),
   /** Said plainly rather than letting a capped list look complete. */
   reportTruncated:
@@ -569,6 +600,229 @@ export const STOCK = {
       import_apply: 'Imported',
       scrap: 'Scrapped',
     })[reason] ?? reason,
+} as const;
+
+// --- items created while billing (owner request, 2026-12-23) ---------------------
+export const NEW_ITEMS = {
+  title: 'New items created while billing',
+  explainer:
+    'These were typed on a bill and are not in your stock yet. Fill in the price, the ' +
+    'minimum and how many you have now, then add each one to stock.',
+  empty: 'No new items. Anything new you type on a bill will be listed here.',
+  colItem: 'Item',
+  colSold: 'Sold so far',
+  colPrice: 'Price',
+  colMinQty: 'Min Qty',
+  /** "Now", because the pieces already sold are not to be counted again. */
+  colQuantity: 'How many you have now',
+  colAction: 'Add',
+  priceLabel: (name: string) => `Price of ${name}`,
+  minQtyLabel: (name: string) => `Minimum quantity of ${name}`,
+  quantityLabel: (name: string) => `How many ${name} you have now`,
+  defaultMinQty: '10',
+  add: 'Add to stock',
+  addLabel: (name: string) => `Add ${name} to stock`,
+  added: (name: string) => `${name} is now in stock.`,
+  addedNext: 'Choose its shelf under “Where it is kept”.',
+  needPrice: 'Enter a price above zero.',
+  needMinQty: 'Enter the minimum as a whole number. 0 means no warning.',
+  needQuantity: 'Enter how many you have, as a whole number above zero.',
+  noPrice: 'Not set',
+} as const;
+
+// --- deleted stock (owner request, 2026-12-24) ---------------------------------
+export const DELETED_ITEMS = {
+  title: 'Deleted items',
+  explainer: (days: number) =>
+    `Restore puts an item back in stock with the same count. Each one can be restored ` +
+    `for ${days} days after it was deleted, and is removed from this list after that.`,
+  empty: 'Nothing here. Items you delete from stock are listed here.',
+  delete: 'Delete',
+  deleteLabel: (name: string) => `Delete ${name} from stock`,
+  deleted: (name: string) => `${name} was deleted.`,
+  deletedNext: 'It is under Deleted items if you need it back.',
+  undo: 'Undo',
+  undoLabel: (name: string) => `Undo deleting ${name}`,
+  restore: 'Restore',
+  restoreLabel: (name: string) => `Restore ${name} to stock`,
+  restored: (name: string) => `${name} is back in stock.`,
+  restoredNext: 'Nothing about it has changed.',
+  failed: (name: string, why: string) => `${name}: ${why}`,
+  tooLate: 'This can no longer be restored.',
+  colItem: 'Item',
+  colPrice: 'Price',
+  colQuantity: 'Stock when deleted',
+  colDeletedAt: 'Deleted on',
+  colDaysLeft: 'Time left',
+  colAction: 'Restore',
+  daysLeft: (days: number) => (days === 1 ? '1 day left' : `${days} days left`),
+} as const;
+
+// --- where stock is kept: godam > floor > rack (owner request, 2026-12-17) ------
+//
+// The owner's own word is **godam**. "Warehouse" must not appear on screen — staff do
+// not call it that, and a screen that renames the building is a screen they have to
+// translate while a customer waits.
+//
+// Every line here says *place*, never *amount*. A rack records where a part is kept and
+// nothing about how many are on it, and wording that blurs the two would invite someone
+// to treat a rack as a count they can correct.
+export const LOCATIONS = {
+  tabAllItems: 'All items',
+  tabByLocation: 'Where it is kept',
+  tabNewItems: 'New items',
+  tabDeleted: 'Deleted items',
+  heading: 'Where stock is kept',
+  explainer:
+    'Godams hold racks, each rack holds shelves, and items sit on a shelf. This shows ' +
+    'where to find an item — the quantity beside it is the shop’s whole stock of that ' +
+    'item, not how many are on this shelf.',
+
+  // --- the levels -------------------------------------------------------------
+  godam: 'Godam',
+  rack: 'Rack',
+  shelf: 'Shelf',
+  addGodam: 'Add a godam',
+  addRack: 'Add a rack',
+  addShelf: 'Add a shelf',
+  /** Each `+` says what it adds, so a row of bare `+` buttons is never ambiguous. */
+  addRackTo: (godam: string) => `Add a rack to ${godam}`,
+  addShelfTo: (rack: string) => `Add a shelf to ${rack}`,
+  remove: (name: string) => `Remove ${name}`,
+  rename: (name: string) => `Rename ${name}`,
+  expand: (name: string) => `Open ${name}`,
+  collapse: (name: string) => `Close ${name}`,
+  open: (name: string) => `Open ${name}`,
+
+  // --- drilling in and back out ------------------------------------------------
+  /** The trail reads the way the shop is walked, outermost first. */
+  breadcrumbRoot: 'All godams',
+  backToGodams: 'Back to all godams',
+  backToGodam: (godam: string) => `Back to ${godam}`,
+  backToRack: (rack: string) => `Back to ${rack}`,
+  /** The rack's number, which its shelves are numbered from: `R1` holds `R1S1`. */
+  rackCode: (rack: number) => `R${rack}`,
+  racksIn: (godam: string) => `Racks in ${godam}`,
+  moreShelves: (count: number) =>
+    `${count} more ${count === 1 ? 'shelf' : 'shelves'} — open the rack to see all.`,
+  shelvesOn: (rack: string) => `Shelves on ${rack}`,
+  stackExplainer: 'Point at a shelf to see what is on it, or click to open it.',
+  /** On the card shown while pointing at a shelf. */
+  previewMore: (count: number) => `and ${count} more — click the shelf to see all.`,
+  previewFailed: 'Could not load this. Click the shelf to try again.',
+
+  // --- counts -----------------------------------------------------------------
+  rackCount: (count: number) => `${count} rack${count === 1 ? '' : 's'}`,
+  /** `shelf` → `shelves`: the `f` is replaced, not kept, or it reads "shelfves". */
+  shelfCount: (count: number) => `${count} ${count === 1 ? 'shelf' : 'shelves'}`,
+  itemCount: (count: number) => `${count} item${count === 1 ? '' : 's'}`,
+  noRacks: 'No racks yet.',
+  noShelves: 'No shelves yet.',
+  noItems: 'Nothing is kept here yet.',
+
+  // --- naming and notes --------------------------------------------------------
+  renameTitle: 'Rename',
+  nameLabel: 'Name',
+  nameHint: 'Call it whatever the shop calls it.',
+  nameRequired: 'Give it a name.',
+  save: 'Save',
+  /**
+   * Distinct from `noteLabel` on purpose. The dialog's title and its one field
+   * both reading `Note` is ambiguous to anyone navigating by label — the
+   * component test found two elements answering to the same name.
+   */
+  noteTitle: 'Note for this place',
+  noteLabel: 'Note',
+  /** The whole reason a note exists: a number does not say which building that was. */
+  noteHint: 'A reminder of which place this is — “behind the workshop”.',
+  noteAdd: 'Add a note',
+  noteEdit: 'Edit the note',
+  noteClear: 'Remove the note',
+  noteSaved: 'Note saved.',
+
+  // --- removing -----------------------------------------------------------------
+  removeTitle: 'Remove this place?',
+  removeConfirm: 'Yes, remove it',
+  /**
+   * Said in full rather than "cannot delete": the owner needs to know what to move
+   * first. Built from the counts the server sends with the refusal.
+   */
+  removeBlocked: (childCount: number, itemCount: number) =>
+    childCount > 0
+      ? `Empty this first — it still has ${childCount} place${childCount === 1 ? '' : 's'} inside it.`
+      : `Empty this first — it still holds ${itemCount} item${itemCount === 1 ? '' : 's'}.`,
+  removed: 'Removed.',
+
+  // --- what is on a shelf ---------------------------------------------------------
+  shelfItemsTitle: (shelf: string) => `What is on ${shelf}`,
+  filterLabel: 'Find an item here',
+  filterHint: 'Part code or name. Separators do not matter.',
+  filterNoMatch: 'No item here matches what you typed.',
+  colItem: 'Item',
+  colInStock: 'In stock',
+  /**
+   * Beside the quantity column, because the number is the shop's whole stock of that
+   * item and somebody will otherwise read it as "this many on this shelf".
+   */
+  stockIsShopWide: 'Shop total, not a shelf count',
+  /** Same `shelf`/`shelves` rule as `shelfCount` — never `shelfves`. */
+  alsoKeptElsewhere: (count: number) =>
+    `Also on ${count - 1} other ${count - 1 === 1 ? 'shelf' : 'shelves'}`,
+  addItem: 'Put an item here',
+  addItemTitle: 'Put an item on this shelf',
+  addItemSearch: 'Search for an item',
+  addItemHint: 'An item can be kept on more than one shelf.',
+  addItemEmpty: 'Search for the item you want to put here.',
+  placed: (name: string) => `${name} is now kept here.`,
+  removeItem: (name: string) => `Take ${name} off this shelf`,
+  removeItemTitle: 'Take it off this shelf?',
+  /** Stated outright, because "remove" next to a stock figure reads as destructive. */
+  removeItemExplainer:
+    'This only records that the item is no longer kept here. Its stock does not change.',
+  removeItemConfirm: 'Yes, take it off',
+  itemRemoved: 'Taken off this shelf.',
+
+  // --- not yet placed --------------------------------------------------------------
+  unplacedTitle: 'Not kept anywhere yet',
+  /** Shown even when it is long: an item nobody can find is the failure to avoid. */
+  unplacedExplainer:
+    'These items have no shelf recorded. Open a shelf and use “Put an item here”.',
+  unplacedEmpty: 'Every item has a place.',
+
+  // --- entered while billing, still without an address ------------------------------
+  /**
+   * The owner's own request: a part typed onto a bill at the counter is sold and
+   * printed straight away, and the shop is told afterwards that it still has nowhere to
+   * live. Deliberately separate from `unplacedTitle` — that list can be the whole
+   * catalogue, this one is the handful somebody created mid-bill.
+   */
+  awaitingTitle: 'Created while billing — needs a place',
+  awaitingExplainer:
+    'These items were created while billing and are now in stock, but have no shelf ' +
+    'yet. Choose where each one is kept.',
+  awaitingEmpty: 'Nothing is waiting for a place.',
+  awaitingCount: (count: number) =>
+    `${count} item${count === 1 ? '' : 's'} entered while billing`,
+  /** Opens the picker that walks godam → rack → shelf for one waiting item. */
+  giveAddress: (name: string) => `Choose where ${name} is kept`,
+  giveAddressTitle: 'Where is this item kept?',
+  giveAddressHint: 'Pick the godam, then the rack, then the shelf.',
+  pickGodam: 'Godam',
+  pickRack: 'Rack',
+  pickShelf: 'Shelf',
+  pickNothingYet: 'Add a godam, a rack and a shelf first, then come back here.',
+  addressSaved: (name: string) => `${name} is now kept on a shelf.`,
+
+  // --- getting started ---------------------------------------------------------------
+  emptyTitle: 'No godams yet',
+  emptyExplainer: 'Add your first godam, then its racks, then the shelves on each rack.',
+
+  // --- "where is this?" from the Stock list ---------------------------------------
+  whereIsIt: 'Where is it?',
+  whereTitle: (name: string) => `Where ${name} is kept`,
+  whereNone: 'No shelf is recorded for this item.',
+  /** `Godam 1 > Rack 2 > R2S3`, read left to right as you would walk it. */
+  path: (godam: string, rack: string, shelf: string) => `${godam} › ${rack} › ${shelf}`,
 } as const;
 
 // --- physical stock count (Feature A.6, 2026-11-10) -----------------------------
@@ -842,6 +1096,9 @@ export const ORDERS = {
   customerName: 'Customer (optional)',
   phone: 'Phone (optional)',
   save: 'Save',
+  /** The bottom-right confirmation raised the moment an order is saved (owner
+   *  request, 2026-11-16), in place of the full-width alert banner. */
+  created: 'New order created',
   markComplete: 'Mark Complete',
   trash: 'Trash',
   trashConfirm: 'Yes, trash it',

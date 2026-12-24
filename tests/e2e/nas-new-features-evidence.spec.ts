@@ -141,7 +141,8 @@ async function addStock(
   page: Page,
   values: { item: string; price: string; min: string; qty: string },
 ): Promise<void> {
-  await goTo(page, 'Stock');
+  await goTo(page, 'Inventory');
+  await page.getByRole('tab', { name: /^All items/ }).click();
   await page.getByRole('button', { name: 'Add Items' }).click();
   await page.getByLabel('Item, row 1', { exact: true }).fill(values.item);
   await page.getByLabel('Price, row 1', { exact: true }).fill(values.price);
@@ -181,7 +182,7 @@ test.describe('NAS-NEW-01..06 — real browser evidence', () => {
     await expect(page.getByRole('complementary', { name: 'Orders' })).toBeVisible();
     await shot(page, '01-orders-panel-on-billing');
 
-    for (const section of ['Daily Bills', 'Credit Bills', 'Stock', 'Customers']) {
+    for (const section of ['Daily Bills', 'Credit Bills', 'Inventory', 'Customers']) {
       await goTo(page, section);
       await expect(page.getByRole('complementary', { name: 'Orders' })).toBeVisible();
     }
@@ -383,7 +384,7 @@ test.describe('NAS-NEW-01..06 — real browser evidence', () => {
       'Daily Bills',
       'Credit Bills',
       'Canceled Bills',
-      'Stock',
+      'Inventory',
       'Customers',
       'Orders',
       'Saving and syncing',

@@ -140,7 +140,7 @@ test.describe('the application opens without a password', () => {
       'Billing',
       'Daily Bills',
       'Credit Bills',
-      'Stock',
+      'Inventory',
       'Customers',
       'Saving and syncing',
     ]) {
@@ -316,7 +316,7 @@ test.describe('the application works end to end without signing in', () => {
     await stockUp(page, 1);
     await page
       .getByRole('navigation', { name: 'Sections' })
-      .getByRole('button', { name: 'Stock', exact: true })
+      .getByRole('button', { name: 'Inventory', exact: true })
       .click();
 
     await expect(page.getByRole('table', { name: /Stock on hand/i })).toBeVisible({
@@ -376,7 +376,7 @@ test.describe('the application works end to end without signing in', () => {
     await openDirectly(page);
     await page
       .getByRole('navigation', { name: 'Sections' })
-      .getByRole('button', { name: 'Stock', exact: true })
+      .getByRole('button', { name: 'Inventory', exact: true })
       .click();
     await expect(page.getByRole('table', { name: /Stock on hand/i })).toBeVisible({
       timeout: 30_000,

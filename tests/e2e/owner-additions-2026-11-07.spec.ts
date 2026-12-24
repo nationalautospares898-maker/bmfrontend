@@ -254,6 +254,13 @@ async function stockedProduct(page: Page, name: string, price: string): Promise<
 
 // --- F1: adding a missing item from the bill ----------------------------------
 
+/** One press, no questions (owner request, 2026-12-23). */
+async function addNewItem(page: Page): Promise<void> {
+  const add = page.getByRole('button', { name: 'Add to this bill as a new item' });
+  await expect(add).toBeVisible({ timeout: 15_000 });
+  await add.click();
+}
+
 test('a missing part can be created from the bill, and is then findable', async ({
   page,
 }) => {
@@ -264,13 +271,7 @@ test('a missing part can be created from the bill, and is then findable', async 
   await page.locator('[data-cell="0-item"]').fill(name);
 
   // Offered because the real catalogue search came back with nothing.
-  const create = page.getByRole('button', { name: 'Add New Item to Stock' });
-  await expect(create).toBeVisible({ timeout: 15_000 });
-  await create.click();
-
-  await expect(page.getByLabel('Minimum quantity')).toHaveValue('10');
-  await page.getByLabel('Selling price').fill('450');
-  await page.getByRole('button', { name: 'Create and add to the bill' }).click();
+  await addNewItem(page);
 
   // It landed on the bill being written, with no "search for it again" step.
   await expect(page.locator('[data-cell="0-item"][aria-readonly="true"]')).toContainText(
@@ -283,10 +284,12 @@ test('a missing part can be created from the bill, and is then findable', async 
     page,
     `/products/search?query=${encodeURIComponent(name)}`,
   );
-  const items = found.items as { name: string; default_selling_price: string }[];
+  const items = found.items as { name: string }[];
   expect(items.map((i) => i.name)).toContain(name);
-  // The price typed on the bill became the product's selling price.
-  expect(items[0]?.default_selling_price).toBe('450.0000');
+
+  // Nothing was asked: no popup, and the cursor is in the one blank that is left.
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('[data-cell="0-price"]').first()).toBeFocused();
 });
 
 test('creating a product from the bill adds NO stock', async ({ page }) => {
@@ -296,9 +299,7 @@ test('creating a product from the bill adds NO stock', async ({ page }) => {
   const name = unique();
 
   await page.locator('[data-cell="0-item"]').fill(name);
-  await page.getByRole('button', { name: 'Add New Item to Stock' }).click();
-  await page.getByLabel('Selling price').fill('300');
-  await page.getByRole('button', { name: 'Create and add to the bill' }).click();
+  await addNewItem(page);
   await expect(page.locator('[data-cell="0-item"][aria-readonly="true"]')).toContainText(
     name,
     { timeout: 15_000 },
@@ -323,17 +324,12 @@ test('creating a product from the bill adds NO stock', async ({ page }) => {
   expect((movements.items as unknown[]) ?? []).toHaveLength(0);
 });
 
-async function sellNewZeroStockProduct(
-  page: Page,
-  saleType: 'cash' | 'credit',
-): Promise<void> {
+async function sellNewItem(page: Page, saleType: 'cash' | 'credit'): Promise<void> {
   await signIn(page);
   await ensureUnits(page);
   const name = unique();
   await page.locator('[data-cell="0-item"]').fill(name);
-  await page.getByRole('button', { name: 'Add New Item to Stock' }).click();
-  await page.getByLabel('Selling price').fill('1250');
-  await page.getByRole('button', { name: 'Create and add to the bill' }).click();
+  await addNewItem(page);
   await expect(page.locator('[data-cell="0-item"][aria-readonly="true"]')).toContainText(
     name,
     { timeout: 15_000 },
@@ -350,6 +346,9 @@ async function sellNewZeroStockProduct(
   expect(stock?.branch_quantity ?? '0').toMatch(/^0(\.0+)?$/);
   const before = await serverGet(page, `/inventory/movements?product_id=${product?.id}`);
   expect((before.items as unknown[]) ?? []).toHaveLength(0);
+
+  await page.locator('[data-cell="0-price"]').first().fill('1250');
+  await page.locator('[data-cell="0-price"]').first().press('Enter');
 
   let customer = '';
   if (saleType === 'credit') {
@@ -371,15 +370,6 @@ async function sellNewZeroStockProduct(
           exact: true,
         });
   await actionButton.click();
-  const approval = page.getByRole('checkbox', {
-    name: 'I approve this sale against insufficient recorded stock',
-  });
-  await expect(approval).toBeVisible({ timeout: 15_000 });
-  await approval.check();
-  await page
-    .getByLabel('Reason (required)')
-    .fill('Verified item supplied and owner approved the exception');
-  await actionButton.click();
   // NAS-CORRECTION-02 (owner request, 2026-11-14): no "completed" title and no
   // "Print now" button any more — the one sentence that still appears, for cash and
   // credit alike, is "Stock has been updated."
@@ -392,28 +382,33 @@ async function sellNewZeroStockProduct(
   expect(invoice.total).toBe('1250.00');
   expect(invoice.is_credit).toBe(saleType === 'credit');
   expect(invoice.payment_status).toBe(saleType === 'cash' ? 'paid' : 'unpaid');
-  expect(invoice.oversell_override).toBe(true);
-  expect(invoice.oversell_reason).toBe(
-    'Verified item supplied and owner approved the exception',
-  );
+  // An ordinary sale: the piece was recorded first, so nothing was oversold.
+  expect(invoice.oversell_override).toBe(false);
   const after = await serverGet(page, `/inventory/movements?product_id=${product?.id}`);
   const moves = after.items as Array<Record<string, unknown>>;
-  expect(moves).toHaveLength(1);
-  expect(moves[0]?.quantity_delta).toBe('-1.000');
-  expect(moves[0]?.oversell_override).toBe(true);
-  expect(moves[0]?.override_reason).toBe(invoice.oversell_reason);
+  expect(moves.map((move) => move.source_type).sort()).toEqual([
+    'counter_sale',
+    'invoice',
+  ]);
+  expect(moves.map((move) => move.quantity_delta).sort()).toEqual(['-1.000', '1.000']);
+
+  // And it is waiting in Stock, with what the bill said about it.
+  const waiting = await serverGet(page, '/inventory/new-items');
+  expect(waiting.items).toContainEqual(
+    expect.objectContaining({
+      name,
+      selling_price: '1250.0000',
+      quantity_sold: '1.000',
+    }),
+  );
 }
 
-test('a zero-stock catalogue product can be sold for cash with a reasoned override', async ({
-  page,
-}) => {
-  await sellNewZeroStockProduct(page, 'cash');
+test('a new item can be sold for cash straight away', async ({ page }) => {
+  await sellNewItem(page, 'cash');
 });
 
-test('a zero-stock catalogue product can be sold on credit with a reasoned override', async ({
-  page,
-}) => {
-  await sellNewZeroStockProduct(page, 'credit');
+test('a new item can be sold on credit straight away', async ({ page }) => {
+  await sellNewItem(page, 'credit');
 });
 
 // --- F2: the mechanic list ----------------------------------------------------

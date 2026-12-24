@@ -86,7 +86,8 @@ test('a forced password change gates the app, then every owner action works', as
     timeout: 30_000,
   });
 
-  await page.getByRole('button', { name: 'Stock' }).click();
+  await page.getByRole('button', { name: 'Inventory' }).click();
+  await page.getByRole('tab', { name: /^All items/ }).click();
   await page.getByRole('button', { name: 'Add Items' }).click();
   await expect(page.getByText(/ask a supervisor/i)).toHaveCount(0);
   // The sheet opened — the exact action the production report said failed.

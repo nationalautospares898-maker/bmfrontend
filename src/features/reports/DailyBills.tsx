@@ -29,7 +29,7 @@ import { AMEND, COMMON, CREDIT_BILLS, EDIT_BILL } from '@/lib/strings';
 import { Busy, Button, Panel } from '@/components/primitives';
 import { PrintRoot } from '@/features/print/PrintRoot';
 import { AmendBill, type RebuildLine } from './AmendBill';
-import { EditBill, RevisionHistory } from './EditBill';
+import { RevisionHistory } from './EditBill';
 import { EditCreditBillGrid } from '@/features/billing/EditCreditBillGrid';
 import {
   FullBillView,
@@ -80,6 +80,17 @@ export interface DailyBillsProps {
   canCancel?: boolean | undefined;
   /** Start a replacement bill from the cancelled one's lines and show Billing. */
   onRebuild?: ((lines: RebuildLine[]) => Promise<void>) | undefined;
+  /**
+   * Edit Bill opens the real billing grid (`EditCreditBillGrid`), not a popup — the
+   * same editor Credit Bills opens, which needs the same permission inputs the grid
+   * needs when billing a new sale. Defaulted rather than required so this stays a
+   * backward-compatible prop addition for anything still constructing `DailyBills`
+   * without them.
+   */
+  online?: boolean | undefined;
+  canOverridePrice?: boolean | undefined;
+  canOverrideOversell?: boolean | undefined;
+  canCreateProduct?: boolean | undefined;
 }
 
 export function DailyBills({
@@ -87,6 +98,10 @@ export function DailyBills({
   canCancel = false,
   canEdit = false,
   onRebuild,
+  online = true,
+  canOverridePrice = false,
+  canOverrideOversell = false,
+  canCreateProduct = false,
 }: DailyBillsProps) {
   const [day, setDay] = useState(openingDay);
   const [rows, setRows] = useState<InvoiceSummary[]>([]);
@@ -144,6 +159,28 @@ export function DailyBills({
   async function reprint(invoiceId: string): Promise<void> {
     const payload = await invoices.printPayload(invoiceId, true);
     setPrinting({ payload, invoiceId });
+  }
+
+  // Edit Bill opens the real billing grid, full-width, in place of the day's list —
+  // not a dialog floating over it. One editor, reached from here and from Credit
+  // Bills, so the screen a cashier gets is the same from either entry point.
+  // Returning before the rest of this function renders means none of the day's table
+  // is wasted work while the grid is open; it is exactly as it was the moment
+  // `setEditing(null)` brings the list back.
+  if (editing) {
+    return (
+      <EditCreditBillGrid
+        invoiceId={editing.id}
+        online={online}
+        canOverridePrice={canOverridePrice}
+        canOverrideOversell={canOverrideOversell}
+        canCreateProduct={canCreateProduct}
+        onClose={() => setEditing(null)}
+        // The row's total, status and the day's figures all change, and every one of
+        // them is the server's to compute.
+        onSaved={() => setReloadToken((token) => token + 1)}
+      />
+    );
   }
 
   return (
@@ -277,16 +314,6 @@ export function DailyBills({
           onClose={() => setAmending(null)}
           onCancelled={() => setReloadToken((token) => token + 1)}
           onRebuild={onRebuild}
-        />
-      ) : null}
-
-      {editing ? (
-        <EditBill
-          summary={editing}
-          onClose={() => setEditing(null)}
-          // The row's total, status and the day's figures all change, and every one of
-          // them is the server's to compute.
-          onSaved={() => setReloadToken((token) => token + 1)}
         />
       ) : null}
 

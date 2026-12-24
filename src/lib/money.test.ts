@@ -21,6 +21,7 @@ import {
   lineExtension,
   parseMoney,
   previewTotal,
+  quantityIncrease,
   toApiString,
   tryParseMoney,
   violatesWholeRupeeRule,
@@ -219,5 +220,16 @@ describe('violatesWholeRupeeRule', () => {
   it('does not flag anything when the policy permits paise', () => {
     const relaxed: MoneyPolicy = { ...V1_POLICY, require_integral_amounts: false };
     expect(violatesWholeRupeeRule(D('240.50'), relaxed)).toBe(false);
+  });
+});
+
+describe('quantityIncrease', () => {
+  it.each([
+    [['2.000'], ['5.000'], '3'],
+    [[], ['1.000', '2.000'], '3'],
+    [['5.000'], ['2.000'], '0'],
+    [['2.000'], ['2.000'], '0'],
+  ])('from %j to %j is %s', (before, after, expected) => {
+    expect(quantityIncrease(before, after).toString()).toBe(expected);
   });
 });

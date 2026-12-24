@@ -340,7 +340,7 @@ visibly disabled with the reason stated.
 - Errors via `aria-live` + `aria-describedby`.
 - The item table is a real `<table>` with `<th scope>`.
 - Status never conveyed by colour alone.
-- Body text ≥ 15 px, nothing meaningful below 13 px, targets ≥ 40 px.
+- Body text ≥ 16 px, nothing meaningful below 13 px, targets ≥ 40 px.
 - axe: zero serious/critical violations per screen.
 - **No gradients, no decorative animation, no icon-only navigation, no card soup.** Motion ≤ 200 ms
   and disabled under `prefers-reduced-motion`.

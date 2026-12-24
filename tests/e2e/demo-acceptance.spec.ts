@@ -813,7 +813,8 @@ test.describe('F+G. stock and purchases', () => {
     await signIn(page);
     const product = await stockedProduct(page, { quantity: '7.000' });
 
-    await openScreen(page, 'Stock');
+    await openScreen(page, 'Inventory');
+    await page.getByRole('tab', { name: /^All items/ }).click();
     // The Stock screen's own filter, which is unchanged — not the billing grid's cell.
     await page.getByLabel('Find an item').fill(product.sku);
 
@@ -826,7 +827,8 @@ test.describe('F+G. stock and purchases', () => {
 
   test('stock cannot be typed in anywhere on the Stock screen', async ({ page }) => {
     await signIn(page);
-    await openScreen(page, 'Stock');
+    await openScreen(page, 'Inventory');
+    await page.getByRole('tab', { name: /^All items/ }).click();
     // FR-INV-002: stock changes through documents and corrections, never by setting a
     // new figure. The adjustment control asks for a difference and a reason instead.
     await expect(

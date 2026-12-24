@@ -21,7 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/errors';
 import { db } from '@/db/schema';
 import type { MoneyPolicy } from '@/lib/money';
-import { BILLING } from '@/lib/strings';
+import { BILLING, ERRORS } from '@/lib/strings';
 import { useBillingStore } from './draftStore';
 import { BillingCounter } from './BillingCounter';
 
@@ -47,6 +47,8 @@ const COUNTER = '0192f000-0000-7000-8000-00000000c001';
 // is noise — this is the pattern the other screen suites use.
 const mocks = vi.hoisted(() => ({
   search: vi.fn(),
+  createNewItem: vi.fn(),
+  prepareNewItems: vi.fn(),
   finalize: vi.fn(),
   // Finalisation pushes the draft first, so this has to be here for the screen to work
   // at all — which is the point of `pushes the draft to the server before finalising`.
@@ -59,6 +61,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/api/endpoints', () => ({
   catalog: { search: mocks.search },
+  inventory: {
+    createNewItem: mocks.createNewItem,
+    prepareNewItems: mocks.prepareNewItems,
+  },
   invoices: { get: vi.fn(), recordPrintEvent: vi.fn() },
   sales: { finalize: mocks.finalize },
   sync: { catalogDelta: vi.fn() },
@@ -271,6 +277,30 @@ describe('permissions', () => {
     expect(screen.getByLabelText('Quantity, row 1')).toBeEnabled();
   });
 
+  it('names the item when one on the bill has been deleted from stock', async () => {
+    const user = userEvent.setup();
+    mocks.search.mockResolvedValue({ items: [PRODUCT], page: {} });
+    mocks.finalize.mockRejectedValueOnce(
+      new ApiError(409, {
+        error: {
+          code: 'PRODUCT_INACTIVE',
+          message: 'An item on this bill is no longer stocked.',
+          details: { lines: [{ product_id: 'p1', name: 'AXEL PACKING' }] },
+          request_id: 'test-request',
+          retryable: false,
+        },
+      }),
+    );
+    render(<BillingCounter policy={POLICY} online canBill canOverridePrice />);
+    await addFirstProduct(user);
+    await user.click(screen.getByRole('button', { name: /Print Bill/ }));
+
+    const title = await screen.findByText(ERRORS.itemDeleted, {}, { timeout: 4000 });
+    const panel = title.closest<HTMLElement>('[role="alert"]');
+    expect(panel).not.toBeNull();
+    expect(within(panel!).getByText('AXEL PACKING')).toBeInTheDocument();
+  });
+
   it('offers audited oversell only after a stock refusal and sends the reason on retry', async () => {
     const user = userEvent.setup();
     mocks.search.mockResolvedValue({ items: [PRODUCT], page: {} });
@@ -358,6 +388,118 @@ describe('permissions', () => {
     expect(
       screen.queryByRole('checkbox', { name: BILLING.oversellApprovalLabel }),
     ).toBeNull();
+  });
+});
+
+describe('an item created on the bill (owner request, 2026-12-23)', () => {
+  const NEW_PRODUCT = {
+    ...PRODUCT,
+    id: 'p-new',
+    name: 'GEAR LEVER',
+    sku: null,
+    default_selling_price: '0.0000',
+    stock: null,
+  };
+
+  function shortOf(productId: string): ApiError {
+    return new ApiError(409, {
+      error: {
+        code: 'INSUFFICIENT_STOCK',
+        message: '',
+        details: { lines: [{ product_id: productId }] },
+        request_id: 'r',
+        retryable: false,
+      },
+    });
+  }
+
+  async function addNewItem(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+    mocks.createNewItem.mockResolvedValue({ product: NEW_PRODUCT, awaiting_stock: true });
+    await user.type(bill().getByLabelText('Item, row 1'), 'gear lever');
+    await screen.findByRole('button', { name: BILLING.addMissingItem });
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(bill().getByLabelText('Price, row 1')).toHaveFocus());
+  }
+
+  function renderCounter(props: { canOverridePrice?: boolean } = {}) {
+    render(
+      <BillingCounter
+        policy={POLICY}
+        online
+        canBill
+        canOverridePrice
+        canCreateProduct
+        {...props}
+      />,
+    );
+  }
+
+  it('lands on its blank price, and Enter carries on to the next item', async () => {
+    const user = userEvent.setup();
+    renderCounter();
+    await addNewItem(user);
+
+    // Blank rather than `0`: unknown is not free.
+    expect(bill().getByLabelText('Price, row 1')).toHaveValue('');
+    expect(bill().getByText(BILLING.newItemTag)).toBeInTheDocument();
+
+    await user.keyboard('450{Enter}');
+    await waitFor(() => expect(bill().getByLabelText('Item, row 2')).toHaveFocus());
+    expect(bill().getByLabelText('Price, row 1')).toHaveValue('450');
+  });
+
+  it('lets a cashier who may not override prices type the first one', async () => {
+    const user = userEvent.setup();
+    renderCounter({ canOverridePrice: false });
+    await addNewItem(user);
+    expect(bill().getByLabelText('Price, row 1')).toBeEnabled();
+  });
+
+  it('will not complete the bill while the price is blank', async () => {
+    const user = userEvent.setup();
+    renderCounter();
+    await addNewItem(user);
+    await user.click(screen.getByRole('button', { name: /Print Bill/ }));
+
+    expect(await screen.findByText(BILLING.newItemNeedsPriceTitle)).toBeInTheDocument();
+    expect(mocks.finalize).not.toHaveBeenCalled();
+    await waitFor(() => expect(bill().getByLabelText('Price, row 1')).toHaveFocus());
+  });
+
+  it('prints: the refused sale is prepared once and sent once more', async () => {
+    const user = userEvent.setup();
+    mocks.finalize.mockRejectedValueOnce(shortOf('p-new'));
+    mocks.finalize.mockRejectedValueOnce(new Error('stop after the second request'));
+    mocks.prepareNewItems.mockResolvedValue({ prepared: ['p-new'] });
+    renderCounter();
+    await addNewItem(user);
+    await user.keyboard('450{Enter}');
+    await user.click(screen.getByRole('button', { name: /Print Bill/ }));
+
+    await waitFor(() => expect(mocks.finalize).toHaveBeenCalledTimes(2), {
+      timeout: 4000,
+    });
+    expect(mocks.prepareNewItems).toHaveBeenCalledTimes(1);
+    expect(mocks.prepareNewItems).toHaveBeenCalledWith([
+      { product_id: 'p-new', quantity: '1.000', unit_price: '450.0000' },
+    ]);
+    // Never dressed up as an approved oversell, and never the refused attempt's key.
+    const [first, second] = mocks.finalize.mock.calls;
+    expect((second?.[0] as { oversell_override: unknown }).oversell_override).toBeNull();
+    expect(second?.[1]).not.toBe(first?.[1]);
+  });
+
+  it('an ordinary part that is short is still refused, and sent only once', async () => {
+    const user = userEvent.setup();
+    mocks.search.mockResolvedValue({ items: [PRODUCT], page: {} });
+    mocks.finalize.mockRejectedValueOnce(shortOf('p1'));
+    mocks.prepareNewItems.mockResolvedValue({ prepared: [] });
+    renderCounter();
+    await addFirstProduct(user);
+    await user.click(screen.getByRole('button', { name: /Print Bill/ }));
+
+    await screen.findByText(/There is not enough stock/, {}, { timeout: 4000 });
+    expect(mocks.finalize).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -751,7 +893,9 @@ describe('three bills at a time, rolling (owner request, 2026-11-08)', () => {
  * own working state, which is worse than it sounds — a cashier who sees an empty
  * Customer Name believes the bill is empty and types it again.
  */
-describe('a bill keeps what is on it while it is off screen', () => {
+// Five bills are filled in for each of these, which takes most of the default 5 s even on
+// an idle machine.
+describe('a bill keeps what is on it while it is off screen', { timeout: 20_000 }, () => {
   async function fiveBills(user: ReturnType<typeof userEvent.setup>) {
     useBillingStore.setState({ maxOpenDrafts: 8 });
     render(<BillingCounter policy={POLICY} online canBill canOverridePrice />);

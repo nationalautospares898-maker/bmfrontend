@@ -222,7 +222,7 @@ test.describe('notification request frequency, measured', () => {
     // never unmounts.
     const start = Date.now();
     for (let round = 0; round < 5; round += 1) {
-      for (const section of ['Stock', 'Orders', 'Billing']) {
+      for (const section of ['Inventory', 'Orders', 'Billing']) {
         await page.getByRole('button', { name: section, exact: true }).click();
         await page.waitForTimeout(20_000);
       }

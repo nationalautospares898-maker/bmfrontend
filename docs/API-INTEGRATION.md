@@ -110,8 +110,8 @@ class NetworkError extends Error { retryable = true as const; }
 ```
 
 `ErrorCode` is a **generated union** of every code in
-`../../bmbackend/docs/API-SPECIFICATION.md §4.2` — **54 codes** as of Feature A.6 (2026-11-10;
-53 as of Phase 2 closure). Feature code
+`../../bmbackend/docs/API-SPECIFICATION.md §4.2` — **58 codes** as of storage locations
+(2026-12-17; 54 as of Feature A.6, 53 as of Phase 2 closure). Feature code
 handles it with an exhaustive `switch`, so adding a backend code produces a TypeScript error until
 the client handles it — this is the mechanism behind FBO-5 ("errors are actionable"), not a promise
 to be careful.
@@ -123,6 +123,20 @@ to be careful.
 > now registered (`API-SPECIFICATION.md §4.2a`) and appear in §4 below. Two of them
 > (`SKIPPED_AFTER_EARLIER_FAILURE`, `CORRUPT_VERSION`) arrive as **per-operation outcomes inside a
 > `200` sync batch**, not as HTTP errors — the client branches on `code` identically in both cases.
+
+> **Storage locations (2026-12-17).** `LOCATION_NOT_EMPTY` is new. Registering it also
+> closed a three-code gap the registry had been carrying since the invoice-edit path
+> landed: `INVOICE_VERSION_CONFLICT`, `INVOICE_NOT_EDITABLE` and `EDIT_BELOW_PAID_TOTAL`
+> were raised by the server and handled by this client, but `API-SPECIFICATION.md §4.2`
+> did not list them while declaring itself complete. The backend enum, that registry and
+> `src/api/errors.ts`'s union now agree at **58**.
+>
+> **Reshaped 2026-12-18 — no new error code.** The levels became godam → rack → shelf and
+> parts moved onto shelves, `PUT /locations/{id}/position` and
+> `GET /locations/awaiting-placement` were added, and `POST /inventory/stock-entries`
+> gained an optional `source`. All of it is expressed through the existing codes:
+> `VALIDATION_ERROR` for a wrong level, a taken square or half a coordinate;
+> `LOCATION_NOT_EMPTY` unchanged. The count stays **58**.
 
 ---
 
@@ -154,10 +168,11 @@ Full UI presentation in `docs/UI-UX-SPECIFICATION.md §9`; mechanics here.
 | `PRICE_CHANGED` | no | Price-diff panel; accept or keep editing. **Never auto-accept.** |
 | `PRICE_OVERRIDE_NOT_PERMITTED` | no | Revert the cell, offer supervisor path |
 | `DISCOUNT_EXCEEDS_LIMIT` | no | State the cap inline |
-| `PRODUCT_INACTIVE` | no | Flag the line, offer removal |
+| `PRODUCT_INACTIVE` | no | The item was deleted from stock. Names it (`details.lines[].name`) and says where to restore it |
 | `TOTAL_MISMATCH` | no | Refetch the draft, warn, **do not resubmit automatically** |
 | `EMPTY_SALE` | no | Should be prevented client-side; log as a client bug if seen |
 | `STOCK_COUNT_ALREADY_OPEN` | no | Offer to open/resume the existing session instead |
+| `LOCATION_NOT_EMPTY` | no | Inline, beside the place being removed. Build the sentence from `details.child_count` / `details.item_count` — "still has 2 racks in it" — never a bare "cannot delete". *(The levels became godam → rack → shelf on 2026-12-18; the code and its `details` are unchanged.)* |
 | `CREDIT_CUSTOMER_REQUIRED` | no | Focus customer selection |
 | `CREDIT_LIMIT_EXCEEDED` | no | Show figures; override where permitted |
 | `IDEMPOTENCY_KEY_REUSE` | no | **Client bug** — report to error tracking, reload the bill from the server |

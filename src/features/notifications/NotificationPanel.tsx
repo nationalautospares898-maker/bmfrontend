@@ -245,7 +245,7 @@ export function NotificationPanel({
             if (group.length === 0) return null;
             return (
               <section key={severity} aria-label={SEVERITY[severity].group}>
-                <h3 className="sticky top-0 z-10 bg-slate-50/95 px-4 py-1.5 text-[0.75rem] font-semibold uppercase tracking-wide text-slate-500 backdrop-blur">
+                <h3 className="sticky top-0 z-10 bg-slate-50/95 px-4 py-1.5 text-[0.8125rem] font-semibold uppercase tracking-wide text-slate-500 backdrop-blur">
                   {NOTIFICATIONS.groupHeading(SEVERITY[severity].group, group.length)}
                 </h3>
                 <ul className="flex flex-col">
@@ -317,15 +317,15 @@ function NotificationCard({
 
       <div className="flex flex-wrap items-center gap-2">
         <span
-          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[0.75rem] font-medium ${tone.chip}`}
+          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[0.8125rem] font-medium ${tone.chip}`}
         >
-          <span aria-hidden className="text-[0.625rem]">
+          <span aria-hidden className="text-[0.75rem]">
             {tone.icon}
           </span>
           {NOTIFICATIONS.severityLabel(n.severity)}
         </span>
         {when ? (
-          <time dateTime={n.created_at} className="text-[0.75rem] text-slate-500">
+          <time dateTime={n.created_at} className="text-[0.8125rem] text-slate-500">
             {when}
           </time>
         ) : null}

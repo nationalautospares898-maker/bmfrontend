@@ -226,14 +226,14 @@ test.describe('signing in and moving about, keyboard only', () => {
       expect((await focused(page)).label).toBe(section);
     }
 
-    for (const section of ['Daily Bills', 'Credit Bills', 'Stock', 'Customers']) {
+    for (const section of ['Daily Bills', 'Credit Bills', 'Inventory', 'Customers']) {
       await arrowTo('ArrowDown', section);
     }
     await page.keyboard.press('Enter');
     await expect(page.getByRole('heading', { name: /Customers/i }).first()).toBeVisible();
 
     // And back up again, which is Shift+Tab's job in a row and ArrowUp's in a column.
-    await arrowTo('ArrowUp', 'Stock');
+    await arrowTo('ArrowUp', 'Inventory');
     await page.keyboard.press('Enter');
     await expect(page.getByRole('heading', { name: /Stock/i }).first()).toBeVisible();
   });
@@ -673,7 +673,7 @@ const SECTIONS = [
   'Billing',
   'Daily Bills',
   'Credit Bills',
-  'Stock',
+  'Inventory',
   'Customers',
   'Saving and syncing',
 ] as const;
@@ -726,7 +726,9 @@ test.describe('the back-office screens, keyboard only', () => {
     page,
   }) => {
     await signIn(page);
-    await openSection(page, 'Stock');
+    await openSection(page, 'Inventory');
+    await tabUntil(page, /^All items/);
+    await page.keyboard.press('Enter');
     await expect(page.getByRole('button', { name: 'Add Items' })).toBeVisible();
 
     await tabUntil(page, /Add Items/);

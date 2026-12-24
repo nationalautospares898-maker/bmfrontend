@@ -387,6 +387,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/products/deleted": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Deleted Products
+         * @description Items that can still be restored, most recently deleted first.
+         */
+        get: operations["list_deleted_products_api_v1_products_deleted_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/products/{product_id}": {
         parameters: {
             query?: never;
@@ -436,9 +456,31 @@ export interface paths {
         put?: never;
         /**
          * Deactivate Product
-         * @description Never deletes (FR-CAT-009).
+         * @description The Stock screen's *Delete*. The row is never removed (FR-CAT-009), and repeating
+         *     it changes nothing.
          */
         post: operations["deactivate_product_api_v1_products__product_id__deactivate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/products/{product_id}:restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Product
+         * @description Bring a deleted item back with its count and its shelf. `422` once the recovery
+         *     window has passed.
+         */
+        post: operations["restore_product_api_v1_products__product_id__restore_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -862,6 +904,75 @@ export interface paths {
         put?: never;
         /** Cancel Stock Count */
         post: operations["cancel_stock_count_api_v1_inventory_stock_counts__session_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inventory/new-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List New Items
+         * @description Created while billing and not added to stock yet, newest first.
+         */
+        get: operations["list_new_items_api_v1_inventory_new_items_get"];
+        put?: never;
+        /**
+         * Create New Item
+         * @description Create a part from the bill being written. Idempotent on its name.
+         */
+        post: operations["create_new_item_api_v1_inventory_new_items_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inventory/new-items:prepare-sale": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Prepare Sale
+         * @description Make the waiting items on a refused bill sellable, then let the client retry.
+         *
+         *     Takes no `Idempotency-Key` because it converges by itself: it tops stock up *to* the
+         *     quantity needed, so repeating it changes nothing. `prepared` is empty when no line was
+         *     a waiting item, which tells the client not to retry.
+         */
+        post: operations["prepare_sale_api_v1_inventory_new_items_prepare_sale_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/inventory/new-items/{product_id}:add-to-stock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add New Item To Stock
+         * @description Record the real count of one waiting item. `inventory.adjust` is also required,
+         *     and is asserted by the service.
+         */
+        post: operations["add_new_item_to_stock_api_v1_inventory_new_items__product_id__add_to_stock_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2294,6 +2405,254 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/locations/unplaced": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Unplaced Products
+         * @description Stocked parts not yet on any shelf.
+         *
+         *     Its own bucket in the location view. Without it the tree would silently omit most of
+         *     the catalogue the day the first godam is created, and a screen that hides what it
+         *     does not know about is how parts get lost.
+         */
+        get: operations["list_unplaced_products_api_v1_locations_unplaced_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/locations/awaiting-placement": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Products Awaiting Placement
+         * @description Parts typed onto a bill at the counter that still have no address.
+         *
+         *     Deliberately narrower than `/unplaced`: that one is every stocked part not on a
+         *     shelf — the whole catalogue, the day the first godam is created — while this one is
+         *     the handful a cashier created mid-bill, which is the list the owner asked the Stock
+         *     area to surface.
+         *
+         *     Driven by the open `stock_placement` notifications, so this screen and the bell
+         *     cannot disagree. Dismissing the bell does not empty this list: dismissing is not
+         *     resolving, and an unplaced part is still unfindable. Placing the part is what clears
+         *     it, from both.
+         */
+        get: operations["list_products_awaiting_placement_api_v1_locations_awaiting_placement_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/locations/for-product": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Placements For Product
+         * @description Where one part is kept — every shelf, each with its full path.
+         *
+         *     Answered from the Stock list, where "where do I find this" is the question the
+         *     location tree exists for. More than one path is normal: the same part really does
+         *     sit in two godams, and with no quantity split between them nothing has to agree.
+         */
+        get: operations["list_placements_for_product_api_v1_locations_for_product_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/locations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Locations
+         * @description Every godam, rack and shelf, parents first.
+         *
+         *     One request for the whole tree rather than one per level: the screen opens showing
+         *     every godam with its counts, and drilling into a godam, then a rack, then a shelf is
+         *     then local navigation over data already in hand. A request per level would make
+         *     opening a godam feel slower than walking to it.
+         */
+        get: operations["list_locations_api_v1_locations_get"];
+        put?: never;
+        /**
+         * Create Location
+         * @description Add a godam, a rack in a godam, or a shelf on a rack.
+         *
+         *     `201` and the created row, so the client can show the new place — with the name and
+         *     the cell the *server* chose — without re-reading the tree.
+         */
+        post: operations["create_location_api_v1_locations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/locations/{location_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Location
+         * @description Remove an empty godam, rack or shelf.
+         *
+         *     `409 LOCATION_NOT_EMPTY` while anything is still inside, with `child_count` and
+         *     `item_count` in `details` so the screen can say what — "still has 2 racks in it"
+         *     is actionable where "cannot delete" is not.
+         */
+        delete: operations["delete_location_api_v1_locations__location_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename Location
+         * @description Call it what the shop calls it — `Godam 2` becomes `Main store`.
+         *
+         *     Renaming never changes `sequence_no` or a shelf's cell, so the *next* godam is still
+         *     `Godam 3`.
+         */
+        patch: operations["rename_location_api_v1_locations__location_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/locations/{location_id}/position": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Move Shelf
+         * @description Put a shelf in a different square of the same rack.
+         *
+         *     A change of **address only** — the parts on the shelf, their stock and their history
+         *     are untouched, which is why rearranging a rack does not mean emptying it first.
+         *     `422` for a godam or a rack (neither occupies a cell) and `422` when the target
+         *     square is taken; the shelf stays on its own rack, because moving it to another one
+         *     would silently relocate every part on it.
+         */
+        put: operations["move_shelf_api_v1_locations__location_id__position_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/locations/{location_id}/note": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Location Note
+         * @description The owner's reminder of which place this is.
+         *
+         *     `PUT` rather than `PATCH`: the body replaces the note outright, and sending `null`
+         *     is how it is cleared — which a `PATCH` would be entitled to read as "leave it
+         *     alone".
+         */
+        put: operations["set_location_note_api_v1_locations__location_id__note_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/locations/{location_id}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Shelf Items
+         * @description The parts on one shelf.
+         *
+         *     Only a shelf holds parts; asking a godam or a rack gives `422`, not an empty list,
+         *     because an empty list would read as "this godam is empty" when it is simply the
+         *     wrong question.
+         *
+         *     `stock_quantity` is each part's **whole** stock figure, not a per-shelf count.
+         *     Filtering is the client's: the list is capped at 200 and a counter PC filters 200
+         *     rows faster than it can ask the server to.
+         */
+        get: operations["list_shelf_items_api_v1_locations__location_id__items_get"];
+        put?: never;
+        /**
+         * Place Product
+         * @description Record that a part is kept on this shelf.
+         *
+         *     Idempotent: placing a part that is already here succeeds and changes nothing, so a
+         *     double-click is not an error for whoever clicked second. Moving a part between
+         *     shelves is this call plus a `DELETE` on the old one — never an update, so a
+         *     half-finished move leaves the part findable in both places rather than in neither.
+         */
+        post: operations["place_product_api_v1_locations__location_id__items_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/locations/{location_id}/items/{product_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Unplace Product
+         * @description Take a part off this shelf. The part, its stock and its history are untouched.
+         */
+        delete: operations["unplace_product_api_v1_locations__location_id__items__product_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/meta": {
         parameters: {
             query?: never;
@@ -2319,6 +2678,15 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AddToStockRequest */
+        AddToStockRequest: {
+            /** Price */
+            price: number | string;
+            /** Min Qty */
+            min_qty: number | string;
+            /** Stock Qty */
+            stock_qty: number | string;
+        };
         /** AdjustmentOut */
         AdjustmentOut: {
             /**
@@ -2874,6 +3242,39 @@ export interface components {
             by_payment_method: components["schemas"]["DailySalesByMethodOut"][];
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * DeletedProductOut
+         * @description Deleted from the stock list and still recoverable.
+         */
+        DeletedProductOut: {
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Name */
+            name: string;
+            /** Sku */
+            sku?: string | null;
+            /** Default Selling Price */
+            default_selling_price: string;
+            /** Quantity */
+            quantity: string;
+            /**
+             * Deleted At
+             * Format: date-time
+             */
+            deleted_at: string;
+            /** Days Left */
+            days_left: number;
+        };
+        /** DeletedProductsOut */
+        DeletedProductsOut: {
+            /** Items */
+            items: components["schemas"]["DeletedProductOut"][];
+            /** Recovery Days */
+            recovery_days: number;
         };
         /** DeviceInput */
         DeviceInput: {
@@ -3503,6 +3904,80 @@ export interface components {
             /** Snoozed Until */
             snoozed_until?: string | null;
         };
+        /** LocationCreateRequest */
+        LocationCreateRequest: {
+            /** Kind */
+            kind: string;
+            /** Parent Id */
+            parent_id?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Note */
+            note?: string | null;
+            /** Row No */
+            row_no?: number | null;
+            /** Column No */
+            column_no?: number | null;
+        };
+        /** LocationListOut */
+        LocationListOut: {
+            /** Items */
+            items: components["schemas"]["LocationOut"][];
+        };
+        /**
+         * LocationMoveRequest
+         * @description Where in its rack's grid a shelf should sit. Both required — half a coordinate
+         *     is not a position.
+         */
+        LocationMoveRequest: {
+            /** Row No */
+            row_no: number;
+            /** Column No */
+            column_no: number;
+        };
+        /** LocationNoteRequest */
+        LocationNoteRequest: {
+            /** Note */
+            note?: string | null;
+        };
+        /**
+         * LocationOut
+         * @description One godam, rack or shelf.
+         *
+         *     Flat, with `parent_id`, rather than nested children: the tree is three deep, the
+         *     client assembles it in one pass, and a nested shape would make "rename this shelf"
+         *     a different response type from "rename this godam".
+         */
+        LocationOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Parent Id */
+            parent_id?: string | null;
+            /** Name */
+            name: string;
+            /** Sequence No */
+            sequence_no: number;
+            /** Row No */
+            row_no?: number | null;
+            /** Column No */
+            column_no?: number | null;
+            /** Note */
+            note?: string | null;
+            /** Child Count */
+            child_count: number;
+            /** Item Count */
+            item_count: number;
+        };
+        /** LocationRenameRequest */
+        LocationRenameRequest: {
+            /** Name */
+            name: string;
+        };
         /** LoginRequest */
         LoginRequest: {
             /** Username */
@@ -3712,6 +4187,62 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** NewItemAddedOut */
+        NewItemAddedOut: {
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Quantity Added */
+            quantity_added: string;
+            /** Quantity After */
+            quantity_after: string;
+        };
+        /**
+         * NewItemOut
+         * @description A part just created on a bill.
+         */
+        NewItemOut: {
+            product: components["schemas"]["ProductOut"];
+            /** Awaiting Stock */
+            awaiting_stock: boolean;
+        };
+        /**
+         * NewItemRequest
+         * @description A name and nothing else — the owner asked for no questions at the counter.
+         */
+        NewItemRequest: {
+            /** Name */
+            name: string;
+        };
+        /** NewItemSaleLine */
+        NewItemSaleLine: {
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Quantity */
+            quantity: number | string;
+            /** Unit Price */
+            unit_price: number | string;
+        };
+        /** NewItemsOut */
+        NewItemsOut: {
+            /** Items */
+            items: components["schemas"]["WaitingItemOut"][];
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+        };
+        /** NewItemsPreparedOut */
+        NewItemsPreparedOut: {
+            /** Prepared */
+            prepared: string[];
+        };
         /** NotificationListOut */
         NotificationListOut: {
             /** Notifications */
@@ -3905,6 +4436,86 @@ export interface components {
             allocation?: components["schemas"]["AllocationSpec"];
             /** Notes */
             notes?: string | null;
+        };
+        /** PlacedProductListOut */
+        PlacedProductListOut: {
+            /** Items */
+            items: components["schemas"]["PlacedProductOut"][];
+            page: components["schemas"]["Page"];
+        };
+        /**
+         * PlacedProductOut
+         * @description A part kept on a shelf.
+         *
+         *     ⚠️ `stock_quantity` is the product's **whole** stock figure from the ledger, not a
+         *     per-shelf count — this system records *where* a part is kept, never *how many are on
+         *     that shelf* (owner decision, 2026-12-17). The same number appears on the Stock list.
+         */
+        PlacedProductOut: {
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Name */
+            name: string;
+            /** Sku */
+            sku?: string | null;
+            /** Stock Quantity */
+            stock_quantity: string;
+            /** Reorder Level */
+            reorder_level?: string | null;
+            /** Placement Count */
+            placement_count: number;
+        };
+        /** PlacementPathListOut */
+        PlacementPathListOut: {
+            /** Items */
+            items: components["schemas"]["PlacementPathOut"][];
+        };
+        /**
+         * PlacementPathOut
+         * @description Where one part is kept, each level named: `Godam 1 > Rack 2 > R2S3`.
+         */
+        PlacementPathOut: {
+            /**
+             * Shelf Id
+             * Format: uuid
+             */
+            shelf_id: string;
+            /** Shelf Name */
+            shelf_name: string;
+            /** Row No */
+            row_no: number;
+            /** Column No */
+            column_no: number;
+            /**
+             * Rack Id
+             * Format: uuid
+             */
+            rack_id: string;
+            /** Rack Name */
+            rack_name: string;
+            /**
+             * Godam Id
+             * Format: uuid
+             */
+            godam_id: string;
+            /** Godam Name */
+            godam_name: string;
+        };
+        /** PlacementRequest */
+        PlacementRequest: {
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+        };
+        /** PrepareSaleRequest */
+        PrepareSaleRequest: {
+            /** Lines */
+            lines: components["schemas"]["NewItemSaleLine"][];
         };
         /**
          * PrintBusinessOut
@@ -4570,6 +5181,11 @@ export interface components {
         StockEntryRequest: {
             /** Entries */
             entries: components["schemas"]["StockEntryRow"][];
+            /**
+             * Source
+             * @default sheet
+             */
+            source: string;
         };
         /** StockEntryResultOut */
         StockEntryResultOut: {
@@ -4807,6 +5423,25 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /**
+         * WaitingItemOut
+         * @description Created while billing and not added to stock yet.
+         */
+        WaitingItemOut: {
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Name */
+            name: string;
+            /** Selling Price */
+            selling_price: string;
+            /** Quantity Sold */
+            quantity_sold: string;
+            /** Quantity */
+            quantity: string;
         };
         /** WarningOut */
         WarningOut: {
@@ -5541,6 +6176,39 @@ export interface operations {
             };
         };
     };
+    list_deleted_products_api_v1_products_deleted_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-device-id"?: string | null;
+                "x-counter-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletedProductsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_product_api_v1_products__product_id__get: {
         parameters: {
             query?: never;
@@ -5653,6 +6321,39 @@ export interface operations {
         };
     };
     deactivate_product_api_v1_products__product_id__deactivate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-device-id"?: string | null;
+                "x-counter-id"?: string | null;
+            };
+            path: {
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_product_api_v1_products__product_id__restore_post: {
         parameters: {
             query?: never;
             header?: {
@@ -6432,6 +7133,153 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_new_items_api_v1_inventory_new_items_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-device-id"?: string | null;
+                "x-counter-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewItemsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_new_item_api_v1_inventory_new_items_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-device-id"?: string | null;
+                "x-counter-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewItemRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewItemOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    prepare_sale_api_v1_inventory_new_items_prepare_sale_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-device-id"?: string | null;
+                "x-counter-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrepareSaleRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewItemsPreparedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_new_item_to_stock_api_v1_inventory_new_items__product_id__add_to_stock_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-device-id"?: string | null;
+                "x-counter-id"?: string | null;
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddToStockRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NewItemAddedOut"];
                 };
             };
             /** @description Validation Error */
@@ -9228,6 +10076,439 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["LifecycleStatusOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_unplaced_products_api_v1_locations_unplaced_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-device-id"?: string | null;
+                "x-counter-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlacedProductListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_products_awaiting_placement_api_v1_locations_awaiting_placement_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-device-id"?: string | null;
+                "x-counter-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlacedProductListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_placements_for_product_api_v1_locations_for_product_get: {
+        parameters: {
+            query: {
+                product_id: string;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-device-id"?: string | null;
+                "x-counter-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlacementPathListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_locations_api_v1_locations_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-device-id"?: string | null;
+                "x-counter-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocationListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_location_api_v1_locations_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-device-id"?: string | null;
+                "x-counter-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocationCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_location_api_v1_locations__location_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-device-id"?: string | null;
+                "x-counter-id"?: string | null;
+            };
+            path: {
+                location_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_location_api_v1_locations__location_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-device-id"?: string | null;
+                "x-counter-id"?: string | null;
+            };
+            path: {
+                location_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocationRenameRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    move_shelf_api_v1_locations__location_id__position_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-device-id"?: string | null;
+                "x-counter-id"?: string | null;
+            };
+            path: {
+                location_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocationMoveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_location_note_api_v1_locations__location_id__note_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-device-id"?: string | null;
+                "x-counter-id"?: string | null;
+            };
+            path: {
+                location_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LocationNoteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_shelf_items_api_v1_locations__location_id__items_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-device-id"?: string | null;
+                "x-counter-id"?: string | null;
+            };
+            path: {
+                location_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlacedProductListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    place_product_api_v1_locations__location_id__items_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-device-id"?: string | null;
+                "x-counter-id"?: string | null;
+            };
+            path: {
+                location_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlacementRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unplace_product_api_v1_locations__location_id__items__product_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-device-id"?: string | null;
+                "x-counter-id"?: string | null;
+            };
+            path: {
+                location_id: string;
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

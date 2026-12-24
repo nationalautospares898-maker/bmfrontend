@@ -184,6 +184,37 @@ export type StockMovement = StockMovements['items'][number];
 export type MovementReport = Schemas['MovementReportOut'];
 export type MovementReportLine = MovementReport['items'][number];
 
+// --- storage locations (godam > rack > shelf) ----------------------------------
+
+/**
+ * One godam, rack or shelf.
+ *
+ * Flat, carrying `parent_id`, because the server sends the tree as one ordered list and
+ * the client assembles it in a single pass — `kind` says which level this is.
+ *
+ * A **shelf is a row of its rack**, in `sequence_no` order. `row_no` and `column_no` are
+ * where the server files it; no screen shows them (owner request, 2026-12-23).
+ */
+export type StorageLocation = Schemas['LocationOut'];
+export type StorageLocationList = Schemas['LocationListOut'];
+
+/**
+ * A part kept on a shelf.
+ *
+ * ⚠️ `stock_quantity` is the part's **whole** stock figure, the same number the Stock
+ * list shows — not a per-shelf count. This system records where a part is kept, never
+ * how many are on a particular shelf (owner decision, 2026-12-17).
+ */
+export type PlacedProduct = Schemas['PlacedProductOut'];
+export type PlacedProductList = Schemas['PlacedProductListOut'];
+
+/** Where one part is kept, each level named. More than one is normal. */
+export type PlacementPath = Schemas['PlacementPathOut'];
+export type PlacementPathList = Schemas['PlacementPathListOut'];
+
+/** `godam` | `rack` | `shelf`, narrowed from the server's open `kind` string. */
+export type LocationKind = 'godam' | 'rack' | 'shelf';
+
 // --- the owner's four-column stock sheet --------------------------------------
 
 export type StockEntryRequest = Schemas['StockEntryRequest'];
@@ -198,6 +229,20 @@ export type StockEntryResult = StockEntries['items'][number];
  * differently.
  */
 export type StockEntryMatch = Schemas['StockEntryMatchOut'];
+
+// --- items created while billing ------------------------------------------------
+
+export type NewItem = Schemas['NewItemOut'];
+export type NewItems = Schemas['NewItemsOut'];
+/** Created on a bill and not added to stock yet. */
+export type WaitingItem = NewItems['items'][number];
+export type NewItemsPrepared = Schemas['NewItemsPreparedOut'];
+export type NewItemAdded = Schemas['NewItemAddedOut'];
+
+// --- deleted stock --------------------------------------------------------------
+
+export type DeletedProducts = Schemas['DeletedProductsOut'];
+export type DeletedProduct = DeletedProducts['items'][number];
 
 // --- purchases (M25) ----------------------------------------------------------
 

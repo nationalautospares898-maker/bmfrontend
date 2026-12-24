@@ -1,14 +1,15 @@
 /**
  * The three billing-counter additions the owner asked for on 2026-11-07.
  *
- * * **Add New Item to Stock** from the Item cell, when the catalogue has nothing.
+ * * Adding a **new item** straight from the Item cell, when the catalogue has nothing —
+ *   with no popup since 2026-12-23.
  * * **Mechanic Name** suggestions, saved and reused.
  * * The **packing tick** per bill row.
  *
  * The assertions that matter most here are the *negative* ones, because each feature has
  * a way of being wrong that looks right on screen:
  *
- * * creating a product must **not** move stock, and must **not** be offered when the
+ * * creating a product must **not** claim a price or stock, and must **not** be offered when the
  *   search merely has not answered yet (that is how duplicates get made);
  * * the packing tick must **not** reach the server, the printed bill or the total;
  * * a failure to save a mechanic must **not** lose what was typed on the bill.
@@ -27,13 +28,14 @@ import { MechanicPicker } from './MechanicPicker';
 
 const mocks = vi.hoisted(() => ({
   search: vi.fn(),
-  create: vi.fn(),
+  createNewItem: vi.fn(),
   mechanicSearch: vi.fn(),
   mechanicEnsure: vi.fn(),
 }));
 
 vi.mock('@/api/endpoints', () => ({
-  catalog: { search: mocks.search, create: mocks.create },
+  catalog: { search: mocks.search },
+  inventory: { createNewItem: mocks.createNewItem },
   mechanics: { search: mocks.mechanicSearch, ensure: mocks.mechanicEnsure },
 }));
 
@@ -42,15 +44,21 @@ const CREATED_PRODUCT = {
   name: 'BRAKE SHOE XL',
   sku: null,
   unit: { code: 'NOS', name: 'Numbers', allows_fraction: false, decimal_places: 0 },
-  default_selling_price: '450',
+  default_selling_price: '0.0000',
   is_active: true,
   stock: null,
 };
 
+/** The button that adds what was typed. One press; there is no second step. */
+const ADD = { name: 'Add to this bill as a new item' };
+
 beforeEach(async () => {
   vi.clearAllMocks();
   mocks.search.mockResolvedValue({ items: [], page: {} });
-  mocks.create.mockResolvedValue(CREATED_PRODUCT);
+  mocks.createNewItem.mockResolvedValue({
+    product: CREATED_PRODUCT,
+    awaiting_stock: true,
+  });
   mocks.mechanicSearch.mockResolvedValue({ items: [], page: {} });
   mocks.mechanicEnsure.mockResolvedValue({
     id: 'm1',
@@ -87,16 +95,14 @@ function renderCell(overrides: Partial<React.ComponentProps<typeof ItemCell>> = 
 
 // --- F1: adding a missing item from the bill ----------------------------------
 
-describe('Add New Item to Stock', () => {
+describe('adding a new item from the bill', () => {
   it('is offered once a search has come back with nothing', async () => {
     const user = userEvent.setup();
     renderCell();
 
     await user.type(screen.getByLabelText(/Item, row 1/), 'BRAKE SHOE XL');
 
-    expect(
-      await screen.findByRole('button', { name: 'Add New Item to Stock' }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('button', ADD)).toBeInTheDocument();
   });
 
   it('is NOT offered before the search has answered', () => {
@@ -104,21 +110,17 @@ describe('Add New Item to Stock', () => {
     // "there are no hits": offering it while results are in flight is how a cashier
     // creates a duplicate of a part that was about to appear.
     renderCell();
-    expect(
-      screen.queryByRole('button', { name: 'Add New Item to Stock' }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', ADD)).not.toBeInTheDocument();
   });
 
-  it('is NOT offered to a user without catalog.write', async () => {
+  it('is NOT offered to a user who may not create a product', async () => {
     const user = userEvent.setup();
     renderCell({ canCreateProduct: false });
 
     await user.type(screen.getByLabelText(/Item, row 1/), 'BRAKE SHOE XL');
 
     await waitFor(() => expect(mocks.search).toHaveBeenCalled());
-    expect(
-      screen.queryByRole('button', { name: 'Add New Item to Stock' }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', ADD)).not.toBeInTheDocument();
   });
 
   it('is NOT offered when the results came from the offline cache', async () => {
@@ -128,109 +130,79 @@ describe('Add New Item to Stock', () => {
 
     await user.type(screen.getByLabelText(/Item, row 1/), 'BRAKE SHOE XL');
 
-    expect(
-      screen.queryByRole('button', { name: 'Add New Item to Stock' }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', ADD)).not.toBeInTheDocument();
   });
 
-  it('creates the product with the typed price and a minimum quantity of 10', async () => {
-    const user = userEvent.setup();
-    renderCell();
-
-    await user.type(screen.getByLabelText(/Item, row 1/), 'BRAKE SHOE XL');
-    await user.click(
-      await screen.findByRole('button', { name: 'Add New Item to Stock' }),
-    );
-
-    await user.type(screen.getByLabelText('Selling price'), '450');
-    // The owner's stated default, pre-filled rather than asked for.
-    expect(screen.getByLabelText('Minimum quantity')).toHaveValue('10');
-
-    await user.click(screen.getByRole('button', { name: 'Create and add to the bill' }));
-
-    await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
-    const body = mocks.create.mock.calls[0]?.[0];
-    expect(body).toMatchObject({
-      name: 'BRAKE SHOE XL',
-      default_selling_price: '450',
-      reorder_level: '10',
-      unit_code: 'NOS',
-    });
-    // A client-generated id is what makes the create idempotent on retry.
-    expect(body.id).toBeTruthy();
-  });
-
-  it('puts the new product straight onto the current row', async () => {
+  it('puts it on the bill at once: no popup, no questions', async () => {
     const user = userEvent.setup();
     const { onPick } = renderCell();
 
     await user.type(screen.getByLabelText(/Item, row 1/), 'BRAKE SHOE XL');
-    await user.click(
-      await screen.findByRole('button', { name: 'Add New Item to Stock' }),
-    );
-    await user.type(screen.getByLabelText('Selling price'), '450');
-    await user.click(screen.getByRole('button', { name: 'Create and add to the bill' }));
+    await user.click(await screen.findByRole('button', ADD));
 
-    // No "now search for it again" step — the bill continues.
     await waitFor(() =>
       expect(onPick).toHaveBeenCalledWith(
-        expect.objectContaining({ productId: 'p-new', name: 'BRAKE SHOE XL' }),
+        expect.objectContaining({
+          productId: 'p-new',
+          name: 'BRAKE SHOE XL',
+          isNewItem: true,
+        }),
       ),
     );
+    // Only the name was sent, so nothing about a price or a stock figure was made up.
+    expect(mocks.createNewItem).toHaveBeenCalledWith('BRAKE SHOE XL');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('reuses one id across retries, so a failure then a success makes one product', async () => {
+  it('a double press adds one item', async () => {
     const user = userEvent.setup();
-    mocks.create.mockRejectedValueOnce(new Error('network'));
-    renderCell();
+    let finish: (value: unknown) => void = () => undefined;
+    mocks.createNewItem.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const { onPick } = renderCell();
 
     await user.type(screen.getByLabelText(/Item, row 1/), 'BRAKE SHOE XL');
-    await user.click(
-      await screen.findByRole('button', { name: 'Add New Item to Stock' }),
-    );
-    await user.type(screen.getByLabelText('Selling price'), '450');
+    await screen.findByRole('button', ADD);
+    await user.keyboard('{Enter}{Enter}');
+    finish({ product: CREATED_PRODUCT, awaiting_stock: true });
 
-    const save = screen.getByRole('button', { name: 'Create and add to the bill' });
-    await user.click(save);
-    await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(1));
-    await user.click(save);
-    await waitFor(() => expect(mocks.create).toHaveBeenCalledTimes(2));
-
-    const first = mocks.create.mock.calls[0]?.[0]?.id;
-    const second = mocks.create.mock.calls[1]?.[0]?.id;
-    expect(first).toBe(second);
+    await waitFor(() => expect(onPick).toHaveBeenCalledTimes(1));
+    expect(mocks.createNewItem).toHaveBeenCalledTimes(1);
   });
 
-  it('refuses a price that is not a number, before sending anything', async () => {
+  it('keeps what was typed when adding fails, says so, and Enter tries again', async () => {
     const user = userEvent.setup();
-    renderCell();
+    mocks.createNewItem.mockRejectedValueOnce(new Error('network'));
+    const { onPick } = renderCell();
 
-    await user.type(screen.getByLabelText(/Item, row 1/), 'BRAKE SHOE XL');
-    await user.click(
-      await screen.findByRole('button', { name: 'Add New Item to Stock' }),
-    );
-    await user.type(screen.getByLabelText('Selling price'), 'abc');
-    await user.click(screen.getByRole('button', { name: 'Create and add to the bill' }));
+    const cell = screen.getByLabelText(/Item, row 1/);
+    await user.type(cell, 'BRAKE SHOE XL');
+    await screen.findByRole('button', ADD);
+    await user.keyboard('{Enter}');
 
-    expect(await screen.findByText('Enter a selling price.')).toBeInTheDocument();
-    expect(mocks.create).not.toHaveBeenCalled();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/could not be added/);
+    expect(cell).toHaveValue('BRAKE SHOE XL');
+    expect(onPick).not.toHaveBeenCalled();
+
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(onPick).toHaveBeenCalledTimes(1));
   });
 
-  it('says plainly that no stock is being added', async () => {
+  it('an ordinary part the server already had is not treated as new', async () => {
+    // Two counters typing the same name: the second is given the first one's product.
     const user = userEvent.setup();
-    renderCell();
+    mocks.createNewItem.mockResolvedValue({
+      product: { ...CREATED_PRODUCT, default_selling_price: '450.0000' },
+      awaiting_stock: false,
+    });
+    const { onPick } = renderCell();
 
     await user.type(screen.getByLabelText(/Item, row 1/), 'BRAKE SHOE XL');
-    await user.click(
-      await screen.findByRole('button', { name: 'Add New Item to Stock' }),
+    await user.click(await screen.findByRole('button', ADD));
+    await waitFor(() =>
+      expect(onPick).toHaveBeenCalledWith(
+        expect.objectContaining({ isNewItem: false, unitPrice: '450.0000' }),
+      ),
     );
-
-    // A created product with zero stock will prompt an oversell override, and a cashier
-    // who was not told will read that as a bug.
-    expect(screen.getByText(/it records no stock/i)).toBeInTheDocument();
-    expect(
-      screen.getByText(/can choose an audited oversell override/i),
-    ).toBeInTheDocument();
   });
 });
 
@@ -502,8 +474,12 @@ describe('a merely-similar part is suggested, never chosen', () => {
     // ...and nothing is armed under Enter.
     expect(cell).not.toHaveAttribute('aria-activedescendant');
 
+    // `Enter` adds the part that was typed. The look-alike is never what lands.
     await user.keyboard('{Enter}');
-    expect(onPick).not.toHaveBeenCalled();
+    await waitFor(() => expect(onPick).toHaveBeenCalledTimes(1));
+    expect(onPick).not.toHaveBeenCalledWith(
+      expect.objectContaining({ productId: 'p-diesel' }),
+    );
   });
 
   it('still offers to create the part the cashier actually typed', async () => {
@@ -513,16 +489,14 @@ describe('a merely-similar part is suggested, never chosen', () => {
 
     await user.type(screen.getByLabelText(/Item, row 1/), 'Damage Filter');
 
-    expect(
-      await screen.findByRole('button', { name: 'Add New Item to Stock' }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('button', ADD)).toBeInTheDocument();
     // And it says so in terms that cannot be mistaken for the suggestion above it.
     expect(
       await screen.findByText(/None of these is “Damage Filter”/),
     ).toBeInTheDocument();
   });
 
-  it('Enter opens the create dialog when only suggestions came back', async () => {
+  it('Enter adds what was typed when only suggestions came back', async () => {
     const user = userEvent.setup();
     mocks.search.mockResolvedValue({ items: [DIESEL_FILTER], page: {} });
     const { onPick } = renderCell();
@@ -531,9 +505,11 @@ describe('a merely-similar part is suggested, never chosen', () => {
     await screen.findByText('DIESEL FILTER');
     await user.keyboard('{Enter}');
 
-    // The owner's keyboard-only path: type the name, press Enter, fill two fields.
-    expect(await screen.findByLabelText('Selling price')).toBeInTheDocument();
-    expect(onPick).not.toHaveBeenCalled();
+    // The owner's keyboard-only path: type the name, press Enter. The part typed goes on
+    // the bill, never the suggestion beside it.
+    await waitFor(() => expect(onPick).toHaveBeenCalledTimes(1));
+    expect(mocks.createNewItem).toHaveBeenCalledWith('Damage Filter');
+    expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ productId: 'p-new' }));
   });
 
   it('↓ then Enter does pick the suggestion — it is reachable, just not armed', async () => {
@@ -600,9 +576,7 @@ describe('a part the cashier typed the start of is still chosen instantly', () =
 
     await waitFor(() => expect(mocks.search).toHaveBeenCalled());
     await screen.findByText('DIESEL FILTER');
-    expect(
-      screen.queryByRole('button', { name: 'Add New Item to Stock' }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', ADD)).not.toBeInTheDocument();
   });
 
   it('does NOT offer to create when the typed text is an existing part code', async () => {
@@ -616,8 +590,6 @@ describe('a part the cashier typed the start of is still chosen instantly', () =
     await user.type(screen.getByLabelText(/Item, row 1/), 'DF-100');
 
     await screen.findByText('DIESEL FILTER');
-    expect(
-      screen.queryByRole('button', { name: 'Add New Item to Stock' }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', ADD)).not.toBeInTheDocument();
   });
 });

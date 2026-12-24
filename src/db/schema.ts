@@ -57,6 +57,15 @@ export interface LocalDraftLine {
    * unticked.
    */
   collected?: boolean;
+  /**
+   * Created from this bill, so it had no price when the row was made.
+   *
+   * Local, like `collected`, and only a hint for the screen: it lets the Price cell be
+   * filled in by whoever was allowed to create the item, and stops the bill being
+   * completed while that price is still blank. Whether an item is still waiting to be
+   * added to stock is the server's to say.
+   */
+  new_item?: boolean;
 }
 
 export interface LocalDraftHeader {

@@ -17,6 +17,7 @@ import type {
   CreditCustomersResponse,
   CustomerUpsertRequest,
   DailySales,
+  DeletedProducts,
   DraftListResponse,
   DraftUpsertRequest,
   FinalizeRequest,
@@ -38,6 +39,8 @@ import type {
   MeResponse,
   Named,
   NotificationListResponse,
+  PlacedProductList,
+  PlacementPathList,
   Order,
   OrderListResponse,
   ReminderListResponse,
@@ -59,7 +62,13 @@ import type {
   ServerDraft,
   SessionResponse,
   MovementReport,
+  NewItem,
+  NewItemAdded,
+  NewItems,
+  NewItemsPrepared,
   StockBalances,
+  StorageLocation,
+  StorageLocationList,
   StockEntries,
   StockEntryMatch,
   StockMovements,
@@ -164,8 +173,16 @@ export const catalog = {
   update(productId: string, body: ProductUpdateRequest): Promise<Product> {
     return data(api.patch<Product>(`/products/${productId}`, body));
   },
+  /** *Delete* on the Stock screen. The server keeps the record, so it can be undone. */
   deactivate(productId: string): Promise<void> {
     return data(api.post<void>(`/products/${productId}:deactivate`));
+  },
+  restore(productId: string): Promise<void> {
+    return data(api.post<void>(`/products/${productId}:restore`));
+  },
+  /** Deleted and still restorable, most recent first. */
+  deleted(): Promise<DeletedProducts> {
+    return data(api.get<DeletedProducts>('/products/deleted'));
   },
   addAlias(
     productId: string,
@@ -584,11 +601,61 @@ export const inventory = {
   saveStockEntries(
     body: {
       entries: Array<{ item: string; price: string; min_qty: string; stock_qty: string }>;
+      /**
+       * Where the rows were typed. Omit for the Stock sheet (`sheet`); pass `counter`
+       * for a part the cashier added mid-bill.
+       *
+       * It changes **no stock arithmetic** — one engine, both sources. What `counter`
+       * adds is a `stock_placement` notification per newly created part, so the Stock
+       * area can ask for its address later instead of holding up the counter.
+       */
+      source?: 'sheet' | 'counter';
     },
     idempotencyKey: string,
   ): Promise<StockEntries> {
     return data(
       api.post<StockEntries>('/inventory/stock-entries', body, {
+        idempotencyKey,
+        retry: 'auto',
+      }),
+    );
+  },
+  /**
+   * Create an item from the bill being written. A name and nothing else.
+   *
+   * Not retried by itself, but safe to press again: the server matches on the name.
+   */
+  createNewItem(name: string): Promise<NewItem> {
+    return data(api.post<NewItem>('/inventory/new-items', { name }, { retry: 'never' }));
+  },
+  /** Created while billing and not added to stock yet, newest first. */
+  newItems(): Promise<NewItems> {
+    return data(api.get<NewItems>('/inventory/new-items'));
+  },
+  /**
+   * After a refusal: let the server record the pieces of any **new** item being sold.
+   *
+   * Lines that are not waiting items are ignored, so the whole bill can be sent.
+   */
+  prepareNewItems(
+    lines: Array<{ product_id: string; quantity: string; unit_price: string }>,
+  ): Promise<NewItemsPrepared> {
+    return data(
+      api.post<NewItemsPrepared>(
+        '/inventory/new-items:prepare-sale',
+        { lines },
+        { retry: 'never' },
+      ),
+    );
+  },
+  /** Record the real count of one new item, which takes it off the list. */
+  addNewItemToStock(
+    productId: string,
+    body: { price: string; min_qty: string; stock_qty: string },
+    idempotencyKey: string,
+  ): Promise<NewItemAdded> {
+    return data(
+      api.post<NewItemAdded>(`/inventory/new-items/${productId}:add-to-stock`, body, {
         idempotencyKey,
         retry: 'auto',
       }),
@@ -1036,6 +1103,132 @@ export const orders = {
         { remind_at: remindAt },
         { retry: 'never' },
       ),
+    );
+  },
+};
+
+// --- storage locations (godam > rack > shelf) ---------------------------------
+
+/**
+ * The Stock screen's second view: the shop as it physically is.
+ *
+ * ⚠️ **Nothing here moves stock.** A placement records *where* a part is kept, never
+ * *how many* are on that shelf — so no call below needs an idempotency key, and
+ * `stock_quantity` on a shelf listing is the part's whole ledger figure, identical to
+ * the one on the Stock list.
+ *
+ * Every write is `retry: 'never'`: none of them carries an idempotency key (the server
+ * requires none, because none moves money or stock), and ground rule 5 forbids
+ * auto-retrying a keyless mutation.
+ */
+export const locations = {
+  /**
+   * Every godam, rack and shelf in one request, parents before children.
+   *
+   * One call rather than one per level: the whole tree arrives up front, so drilling
+   * godam → rack → shelf is local navigation. A request per click would make opening a
+   * godam feel slower than walking to it.
+   */
+  tree(): Promise<StorageLocationList> {
+    return data(api.get<StorageLocationList>('/locations'));
+  },
+  /**
+   * Add a godam, a rack inside one, or a shelf on a rack.
+   *
+   * `name` is normally omitted — the **server** names it `Godam 3` / `Rack 2` /
+   * `R2S4`, and the client must not guess that number itself: two people pressing
+   * `+` at once would both guess the same one.
+   *
+   * A new shelf goes at the end of its rack.
+   */
+  create(body: {
+    kind: string;
+    parent_id?: string | null;
+    name?: string | null;
+    note?: string | null;
+  }): Promise<StorageLocation> {
+    return data(api.post<StorageLocation>('/locations', body, { retry: 'never' }));
+  },
+  /** Call it what the shop calls it. Never changes the next sibling's number. */
+  rename(locationId: string, name: string): Promise<StorageLocation> {
+    return data(
+      api.patch<StorageLocation>(
+        `/locations/${locationId}`,
+        { name },
+        { retry: 'never' },
+      ),
+    );
+  },
+  /** The owner's reminder of which place this is. `null` clears it. */
+  setNote(locationId: string, note: string | null): Promise<StorageLocation> {
+    return data(
+      api.put<StorageLocation>(
+        `/locations/${locationId}/note`,
+        { note },
+        { retry: 'never' },
+      ),
+    );
+  },
+  /**
+   * Remove an empty godam, rack or shelf.
+   *
+   * `409 LOCATION_NOT_EMPTY` while anything is inside, carrying `child_count` and
+   * `item_count` so the screen can say which.
+   */
+  remove(locationId: string): Promise<void> {
+    return data(api.delete<void>(`/locations/${locationId}`, { retry: 'never' }));
+  },
+  /**
+   * The parts on one shelf. Only a shelf holds parts; a godam or a rack gives `422`.
+   *
+   * Capped at 200 by the server and filtered on the client — a counter PC filters 200
+   * rows faster than it can ask for them again.
+   */
+  items(locationId: string): Promise<PlacedProductList> {
+    return data(api.get<PlacedProductList>(`/locations/${locationId}/items`));
+  },
+  /**
+   * Record that a part is kept on this shelf.
+   *
+   * Idempotent on the server, so a double-click is not an error. Moving a part is this
+   * plus `unplace` on the old shelf — never an update, so a half-finished move leaves
+   * the part findable in both places rather than neither.
+   */
+  place(locationId: string, productId: string): Promise<void> {
+    return data(
+      api.post<void>(
+        `/locations/${locationId}/items`,
+        { product_id: productId },
+        { retry: 'never' },
+      ),
+    );
+  },
+  /** Take a part off this shelf. Its stock and history are untouched. */
+  unplace(locationId: string, productId: string): Promise<void> {
+    return data(
+      api.delete<void>(`/locations/${locationId}/items/${productId}`, { retry: 'never' }),
+    );
+  },
+  /** Stocked parts not yet on any shelf, so nothing is hidden by an empty tree. */
+  unplaced(): Promise<PlacedProductList> {
+    return data(api.get<PlacedProductList>('/locations/unplaced'));
+  },
+  /**
+   * Parts typed onto a bill at the counter that still have no address.
+   *
+   * Narrower than `unplaced`, and that is the point: this is the handful the cashier
+   * created mid-bill, not the whole catalogue. Dismissing the bell does not empty it —
+   * only giving the part a shelf does.
+   */
+  awaitingPlacement(): Promise<PlacedProductList> {
+    return data(api.get<PlacedProductList>('/locations/awaiting-placement'));
+  },
+  /** Where one part is kept — every shelf, each with its full path. */
+  forProduct(productId: string): Promise<PlacementPathList> {
+    return data(
+      api.get<PlacementPathList>('/locations/for-product', {
+        params: { product_id: productId },
+      }),
     );
   },
 };

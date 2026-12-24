@@ -77,7 +77,7 @@
 6. **Inline over modal.** Modals only for: **conflict resolution, destructive confirmation
    (including `Clear Draft`), and supervisor authorisation**. ⚠️ *"Credit details" is deliberately
    NOT on this list* — that step was removed by OD-21/ADR-033 and must not be reinstated (T3-05).
-7. **Big enough to read across a counter.** Body text 15 px, the item table and totals larger.
+7. **Big enough to read across a counter.** Body text 16 px, the item table and totals larger.
 8. **Undo beats confirm.** Prefer a 5-second undo over a dialog, except where the action is truly
    irreversible.
 
@@ -117,13 +117,18 @@ first paint or print.
 |---|---|
 | Page title | 22 px / 600 |
 | Section heading | 17 px / 600 |
-| Body, labels | 15 px / 400 |
+| Body, labels | 16 px / 400 |
 | **Item table cells** | **16 px / 400**, numerics tabular |
 | **Grand total** | **28 px / 700** |
-| Secondary / meta | 13 px / 400, `text-muted` |
+| Secondary / meta | 14 px / 400, `text-muted` |
 | Smallest permitted | 13 px — nothing below it carries meaning |
 
 Numerics use `font-variant-numeric: tabular-nums` so columns of money align.
+
+**Raised by the owner on 2026-12-24.** The sizes are set once, on the type scale in
+`src/styles/app.css`, and not on the root font size: that would grow every gap and column
+too, and three bills would no longer fit across the counter monitor. The printed bill has
+its own sizes and did not change.
 
 ### 2.3 Spacing, radius, elevation
 
@@ -295,7 +300,7 @@ Route `/billing`. Default landing for billing users (FR-NAV-001).
 > cashier had typed the start of:
 >
 > * the fuzzy hit was pre-highlighted, so one press of `Enter` added it;
-> * *"Add New Item to Stock"* was gated on the result list being **empty**, so the one
+> * adding a new item was gated on the result list being **empty**, so the one
 >   affordance for adding the genuinely-new part switched itself off.
 >
 > `SEARCH_SQL`'s ranking was already correct (`exact_sku` 100 · `sku_prefix` 80 ·
@@ -314,23 +319,37 @@ Route `/billing`. Default landing for billing users (FR-NAV-001).
 >   asked locally — does this start with what was typed? Creating is still never offered
 >   from the cache.
 >
-> **Inventory is untouched.** `NewItemDialog` creates a catalogue entry only; a new part
-> gets no stock unless the opening quantity is entered, which needs `inventory.adjust`.
+> **Creating claims nothing.** A new item goes on the bill with no price and no stock — see
+> §4.2a.
 
+#### 4.2a A new item goes straight onto the bill (owner request, 2026-12-23)
 
-- Auto-focused on load and after every line is added (FR-BILL-001) — this single behaviour is what
-  makes keyboard-only billing possible.
-- Results appear from the **first character**, debounced 120 ms, previous request cancelled.
-- Each row: name · SKU · brand · unit · price · stock. Zero stock shows `0 ⚠` but is still
-  selectable — the server decides, not the client (ADR-006).
-- Keyboard: `↓`/`↑` highlight, `Enter` adds, `Esc` closes and clears, `Tab` moves to the table.
-- Offline: a banner inside the dropdown — *"Showing cached products (as of 10:42). Some items may be
-  missing."*
-- No results: *"No product found for 'xyz'."* plus `+ Add new product` for users with
-  `catalog.write` (FR-CAT-012).
-- Error: *"Couldn't search just now."* with `Retry` — **the typed text is preserved** (FR-CAT-013).
-- Selecting a product already on the bill increments its quantity and briefly highlights that row
-  (FR-CAT-015).
+> *"I don't want this popup. When I add a new item it should directly appear in the bill,
+> and the new items that we add in the bill should be visible in the stock as a separate
+> category … then give the option to add the items to the stock one by one."*
+
+⚠️ **This removes `NewItemDialog`**, which asked for a price, a minimum and "How many do
+you have?" (2026-12-18). Do not reinstate a form at the counter.
+
+| Step | What happens |
+|---|---|
+| Name typed, nothing matches | `Add to this bill as a new item` is offered; `Enter` or a click takes it |
+| Added | `POST /inventory/new-items` with the **name alone**. The row appears tagged `new item` and the cursor lands in its **blank** Price cell |
+| Price typed, `Enter` | Carries on to the next row's Item cell, so FR-BILL-001 holds |
+| `Print Bill` / `Credit Bill` with a blank price | Refused before sending, with an inline panel naming the item, and the cursor is put in the cell. Unknown is not free |
+| `Print Bill` / `Credit Bill` | The ordinary sale. When the server refuses it for want of stock, the client calls `POST /inventory/new-items:prepare-sale` and sends the sale **once** more (`newItems.ts`) |
+
+* **Only new items are helped.** The server ignores every other line, so an ordinary part
+  that is short is refused exactly as before and the oversell panel still appears.
+* The second attempt has its own idempotency key: the refusal was definitive and released
+  the first one.
+* A cashier who may create an item may type its **first** price even without
+  `billing.price.override`. Recording its stock still needs `inventory.adjust`, so without
+  that the bill is refused for want of stock, as it always was.
+* Pressing twice, or again after a lost reply, makes one item: the server matches the name.
+* Editing a credit bill follows the same steps, for the pieces the edit **adds**.
+
+The item then waits on Stock's **New items** tab (§4c) until somebody adds it.
 
 ### 4.3 Header fields (FR-BILL-010)
 
@@ -579,6 +598,164 @@ space to "select a cell" would make half the catalogue untypeable.
   stock, every arrival, every correction, every sale, and every reversal of a cancelled bill —
   each with its `balance_after` as recorded at the time, never reconstructed from today's total,
   and with the invoice reference where the movement has a document to look up.
+
+---
+
+## 4c. Stock — where it is kept, owner request 2026-12-17
+
+Stock now answers two questions through two tabs, not one list:
+
+| Tab | Question | Shape |
+|---|---|---|
+| `Where it is kept` | Where do I find this? | The godam tree |
+| `All items` | What do I have, and what is running out? | The stock table |
+
+`Where it is kept` is first and is what `Inventory` opens on (owner request, 2026-12-24). An
+alert in the bell opens `All items` instead, because an alert is about figures.
+
+The owner's own word is **godam**. "Warehouse" appears nowhere a user can see: staff do
+not call it that, and a screen that renames the building is a screen they have to
+translate while a customer waits.
+
+### The drill-down, reshaped 2026-12-18
+
+`Godam → Rack → Shelf`, exactly three deep, with items on a **shelf**.
+
+> ⚠️ **This replaces the godam → floor → rack outline of 2026-12-17.** The owner described
+> the shop in their own words: *"godam 1 as a folder … when I click into a particular
+> godam, it should open racks, like R1: first row as a rack, R2: second row as a rack …
+> inside the rack we then have multiple shelves. Shelves are arranged in columns and rows
+> of that particular rack."* So `floor` is gone, a **rack is a row of its godam**, and a
+> **shelf is one square of that rack's grid**. *(The grid was replaced by a single stack on
+> 2026-12-23; see the table below.)*
+
+**One level at a time, with a breadcrumb back out** — not an expanding outline. With three
+levels, showing everything at once is one long list in which the thing being looked at is
+the hardest part to find. The owner asked for folders, and a
+folder you click into is the shape they described.
+
+The whole tree still arrives in **one** request, so moving between levels is instant. The
+navigation is client state; the data is not.
+
+| Level | Shape | Why |
+|---|---|---|
+| Godams | A grid of folder cards | Few of them, and the only job is to pick one |
+| Racks of one godam | A box per rack, `Rack 1` first, with its shelves drawn inside it (owner request, 2026-12-23) | The box is the rack. Its `R1` marker is its number and stays when it is renamed, because its shelves are numbered from it |
+| Shelves of one rack | One stack, `R1S1` first, each row with its own controls (owner request, 2026-12-23) | A rack is **one column** and a shelf is a row of it. This replaces the row-and-column grid, its empty squares and `Move this shelf` |
+
+- `+` adds at each level — a godam, a rack **inside a godam**, a shelf **on a rack**.
+  Each `+` names what it adds to in its `aria-label` (`Add a rack to Godam 1`), so a
+  column of identical `+` buttons is unambiguous to anyone tabbing or listening.
+- **Shelves are numbered after their rack**: `R1S1`, `R1S2`, `R1S3`, then `R1S4` (owner
+  request, 2026-12-23). `Add a shelf` puts the next one at the end of the stack; there is no
+  position to choose.
+- **Pointing at a shelf shows what is on it**, in the rack's box and in the opened rack;
+  keyboard focus shows the same card and `Esc` closes it. It lists names and part codes,
+  up to eight, and **no quantities** — the only figure is the shop's whole stock, and the
+  card has no room for the warning below. Clicking opens the shelf in full.
+- **The server names it.** `+` sends no name; `Godam 3`, `Rack 2`, `R2S4` come back from
+  the server. The client never guesses the next number — two people pressing `+` at the
+  same moment would guess the same one, and only one insert can land.
+- **Rename to anything.** `Godam 2` becomes `Main store`, and the next godam is still
+  `Godam 3`: the number is the place's position, not a function of its current name.
+- **A note on any place** — "behind the workshop", "fast movers" — shown on the card or
+  row, not hidden behind the control that edits it. A numbered godam is not findable
+  without one, which is the whole reason the field exists.
+- `−` removes, after a confirmation, and **only an empty place**. The server refuses the
+  rest with the counts of what is inside, and the screen says which: *"Empty this first —
+  it still has 2 places inside it."* Never a bare "cannot delete", which leaves the owner
+  to go and look.
+
+### A shelf's contents
+
+Clicking a shelf lists what is kept on it, below the stack and with the shelf still
+highlighted, with its own filter using the **same normalisation as the counter's search**
+— `tt407` finds `TT-407-BS`, by name or by part code.
+
+> 🔴 **The quantity beside an item is the shop's WHOLE stock of it, not a count of what
+> is on that shelf.** This system records *where* a part is kept and nothing about *how
+> many* are in a particular place (owner decision, 2026-12-17), so a part may be kept on
+> several shelves and each shows the same figure. The column therefore carries
+> **"Shop total, not a shelf count"** in its header, and any row kept in more than one
+> place says **"Also on 1 other shelf"**. If either line ever disappears, two shelves
+> holding one part read as twice the stock and somebody orders against a number that does
+> not exist.
+
+`Put an item here` uses the billing search, so there is one way to find a part in this
+application rather than two. Taking an item off a shelf confirms first and states outright
+that **its stock does not change** — a `Remove` button beside a stock figure otherwise
+reads as destructive.
+
+### Items on no shelf
+
+A `Not kept anywhere yet` section is **always rendered**, including when it is empty. Its
+absence would be indistinguishable from "nothing is missing", and on the day the first
+godam is created every item in the shop is in it.
+
+### New items created while billing (owner request, 2026-12-23)
+
+Stock has a third tab, **`New items (n)`**, after `All items`. It
+lists what was created on bills and never added to stock, newest first: the item, how many
+have been sold so far, and three boxes — Price (filled in from the bill), Min Qty (`10`)
+and **How many you have now** (blank). `Add to stock` acts on **that row only**; there is no
+dialog and no "save all". Afterwards the row goes, the cursor moves to the next one's
+quantity, and the item is on `All items`.
+
+* While it waits, an item is **not** on `All items`. A sold one has a balance of nothing,
+  and showing that as "0 in stock" would state a count nobody has made.
+* Receiving it on a purchase or typing it into the stock sheet takes it off the list too.
+* Without `catalog.write` **and** `inventory.adjust` the list is read-only.
+
+### Changing a price or a quantity (owner request, 2026-12-24)
+
+On `All items` the price and the quantity each have a **pencil**. It turns that one figure into
+a box with `Save` and a cancel; `Enter` saves and `Escape` puts the old figure back. One never
+changes the other.
+
+* The price needs `catalog.write`, the quantity `inventory.adjust`. Without the permission
+  there is no pencil.
+* **A typed quantity is a count, and what is recorded is the difference** (FR-INV-002). The
+  correction's reason names both figures, and a sale made at another counter meanwhile is
+  still taken off.
+* `−` and `+` remain for one at a time, and `Adjust` for a change that needs explaining.
+
+### Deleting an item, and bringing it back (owner request, 2026-12-24)
+
+> *"Stock delete button, and a separate section for deleted stock for recovery up to 10 days."*
+
+Every row on `All items`, and on `New items`, has **`Delete`**. It acts at once: there is no
+"are you sure?", because nothing is lost and the confirmation that follows carries **`Undo`**.
+The item leaves the stock list, search, the shelves, stock counts and the bell.
+
+Stock's last tab, **`Deleted items (n)`**, lists what can still be brought back: the item, its
+price, its stock when deleted, when that was, and how many days are left. `Restore` returns it
+with the same count and on the same shelf. After ten days it leaves the list for good.
+
+* The days left and the ten both come from the server, never from this computer's clock.
+* While it can be restored its name cannot be typed in again as a new item; the message says
+  where to restore it. After that the name is free.
+* An open bill that already holds the item is refused, and names it.
+* Without `catalog.write` neither the button nor the tab exists.
+
+### Created while billing, and still without a shelf (owner request, 2026-12-18)
+
+Once added to stock, an item from that list with no shelf appears under
+`Where it is kept` in a `Created while billing — needs a place` section, shown **only when
+it has something in it**. Each row carries the control that resolves it — a godam → rack →
+shelf picker — because a prompt you cannot act on from where you read it gets ignored.
+
+Deliberately **not** merged into `Not kept anywhere yet`: that list can legitimately be the
+whole catalogue, while this is the handful somebody has to file. Dismissing the matching
+bell notification does **not** empty either list; adding the item, and then giving it a
+shelf, does.
+
+### Permission
+
+The controls need `catalog.write`; without it the tree, the grid and the shelves are
+readable and every control is absent. Deliberately **not** the `catalog.write` +
+`inventory.adjust` pair the stock sheet needs: arranging a godam moves no stock, and
+requiring the stronger pair would lock a stock keeper out of the one screen that describes
+their own shelves. The server re-asserts it regardless (§5 rule 12).
 
 ---
 
@@ -1218,7 +1395,7 @@ The page body never scrolls horizontally; wide content scrolls inside its own co
 - [ ] Errors announced via `aria-live="polite"` and linked with `aria-describedby`
 - [ ] Tables use `<th scope>`; the item table is a real table
 - [ ] Colour never the sole carrier of meaning
-- [ ] Text ≥ 15 px body, ≥ 13 px minimum; targets ≥ 40 px
+- [ ] Text ≥ 16 px body, ≥ 13 px minimum; targets ≥ 40 px
 - [ ] Dialogs trap focus, close on `Esc`, restore focus on close
 - [ ] `prefers-reduced-motion` respected
 - [ ] axe: zero serious/critical violations (NFR-FE-A11Y-011)

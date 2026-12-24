@@ -66,7 +66,7 @@ import { BillingCounter } from '@/features/billing/BillingCounter';
 import { scheduler } from '@/features/sync/scheduler';
 import * as catalogCache from '@/db/catalogCache';
 import { ensureDeviceId } from '@/db/meta';
-import type { Bootstrap, Notification } from '@/api/types';
+import type { Bootstrap } from '@/api/types';
 import type { MoneyPolicy } from '@/lib/money';
 import { Busy, Button, Dialog, Field, Panel, StatusDot } from '@/components/primitives';
 import { navigateWithArrows } from '@/lib/keyboard';
@@ -86,7 +86,7 @@ import { signIn, signOut, startApplication } from './bootstrap';
 import { ChangePasswordScreen } from '@/features/auth/ChangePasswordScreen';
 import { UpdateBanner } from './UpdateBanner';
 import { NotificationBell } from '@/features/notifications/NotificationBell';
-import { AutoAlertBanner } from '@/features/notifications/AutoAlertBanner';
+import { ToastHost } from '@/components/Toast';
 import { OrdersPanel } from '@/features/orders/OrdersPanel';
 import { useOrdersStore } from '@/features/orders/ordersStore';
 import { RemindersSettings } from '@/features/notifications/RemindersSettings';
@@ -177,14 +177,9 @@ export function AppShell() {
    * general list. Cleared whenever the owner navigates anywhere themselves.
    */
   const [highlightOrderId, setHighlightOrderId] = useState<string | null>(null);
+  /** Which Inventory tab to open on. The menu always means `Where it is kept`. */
+  const [stockOpensOn, setStockOpensOn] = useState<'locations' | 'items'>('locations');
   const [remindersOpen, setRemindersOpen] = useState(false);
-  /**
-   * `NotificationBell`'s own `items`, mirrored up here (NAS-NEW-04) so
-   * `AutoAlertBanner` can show the same active notifications on every screen without
-   * polling `GET /notifications` a second time — see `AutoAlertBanner`'s own doc for
-   * why this is a banner and not a toast.
-   */
-  const [liveNotifications, setLiveNotifications] = useState<Notification[] | null>(null);
   /** The narrow-screen dialog that stands in for the persistent panel below `lg`. */
   const [ordersPanelOpenNarrow, setOrdersPanelOpenNarrow] = useState(false);
   const ordersPendingCount = useOrdersStore((s) => s.pending?.length ?? 0);
@@ -368,6 +363,15 @@ export function AppShell() {
   const canAddStock =
     session.permissions.has('catalog.write') &&
     session.permissions.has('inventory.adjust');
+  /**
+   * Rearranging the godam tree: `catalog.write` on its own.
+   *
+   * Deliberately not `canAddStock`. Adding a godam, a rack or a shelf — or recording
+   * that a part is kept on one — moves no stock at all, so requiring
+   * `inventory.adjust` as well would lock a stock keeper out of the one screen that
+   * describes their own shelves. The server re-asserts it either way (§5 rule 12).
+   */
+  const canWriteCatalog = session.permissions.has('catalog.write');
   // Price cells on the bill are read-only without it, never hidden — the figure still
   // has to be visible, and the server re-checks the override regardless (§5 rule 12).
   const canOverridePrice = session.permissions.has('billing.price.override');
@@ -473,11 +477,12 @@ export function AppShell() {
           <StatusDot state={online ? 'online' : 'offline'} />
           <NotificationBell
             onNavigate={(target, entityId) => {
+              // An alert is about figures, so it opens the list that shows them.
+              if (target === 'stock') setStockOpensOn('items');
               setScreen(target);
               setHighlightOrderId(target === 'orders' ? (entityId ?? null) : null);
             }}
             onManageReminders={() => setRemindersOpen(true)}
-            onItemsChanged={setLiveNotifications}
           />
           <Button
             variant="quiet"
@@ -522,18 +527,20 @@ export function AppShell() {
         >
           <UpdateBanner />
 
-          {/* NAS-NEW-04: automatic, on every screen, no bell click required. Placed
-              here rather than in the header so it never fights `StatusDot`/the bell
-              for header width, and so it scrolls with the content it sits above
-              instead of permanently eating vertical space from the fixed billing
-              workspace. */}
-          <AutoAlertBanner
-            items={liveNotifications}
-            onNavigate={(target, entityId) => {
-              setScreen(target);
-              setHighlightOrderId(target === 'orders' ? (entityId ?? null) : null);
-            }}
-          />
+          {/*
+            `AutoAlertBanner` (NAS-NEW-04) is deliberately **not mounted** (owner
+            request, 2026-11-16): the full-width alert bar sat above the billing grid
+            and stayed up until it was hidden or the underlying condition cleared, and
+            the owner asked for it gone. Every alert it showed — low stock, overdue
+            credit, orders — is still polled and still reachable in one click from
+            `NotificationBell`, which is now the only place they appear; nothing stopped
+            being raised server-side. A new order instead raises the small bottom-right
+            `ToastHost` confirmation from `ordersStore.saveDraft`, at the moment it is
+            created.
+
+            The component and its tests are untouched, so bringing the banner back is
+            this element plus the `liveNotifications` state the bell used to feed.
+          */}
 
           {!storageUsable ? (
             // Blocking, and worded so nobody mistakes it for a minor warning (FE-E-1).
@@ -590,6 +597,10 @@ export function AppShell() {
                   canCancel={canCancelSales}
                   canEdit={canEditBill}
                   onRebuild={canBill ? rebuildFromCancelled : undefined}
+                  online={online}
+                  canOverridePrice={canOverridePrice}
+                  canOverrideOversell={canOverrideOversell}
+                  canCreateProduct={canCreateProduct}
                 />
               ) : null}
               {screen === 'credit-bills' && canReadCredit ? (
@@ -612,11 +623,22 @@ export function AppShell() {
               ) : null}
               {screen === 'stock' && canReadCatalog ? (
                 <StockScreen
+                  // Keyed, so an alert opened from inside Inventory still lands on the list.
+                  key={stockOpensOn}
+                  initialView={stockOpensOn}
                   canAdjust={canAdjustStock}
                   canAddStock={canAddStock}
                   // The shop's own date, so the movement report opens on today rather
                   // than on whatever the browser's clock calls today (FE-E-3).
                   businessDate={bootstrap?.business_date ?? ''}
+                  // Arranging a godam moves no stock, so it asks for `catalog.write`
+                  // alone — narrower than `canAddStock`, which also needs
+                  // `inventory.adjust` because the stock sheet does move stock.
+                  canEditLocations={canWriteCatalog}
+                  canEditItems={canWriteCatalog}
+                  // The "put an item here" picker searches the catalog, which falls
+                  // back to the Dexie cache while offline.
+                  online={online}
                 />
               ) : null}
               {screen === 'customers' && canReadCredit ? (
@@ -656,6 +678,7 @@ export function AppShell() {
                 variant={screen === section.key ? 'primary' : 'secondary'}
                 onClick={() => {
                   setScreen(section.key);
+                  setStockOpensOn('locations');
                   // A notification's highlight is spent the moment the owner
                   // navigates anywhere themselves — it must not reappear on a
                   // later, unrelated visit to Orders.
@@ -719,6 +742,11 @@ export function AppShell() {
           }}
         />
       </Dialog>
+
+      {/* Mounted once, for the whole signed-in shell. Fixed to the bottom-right
+          corner, so where it sits in this tree does not affect where it appears —
+          only that it is inside `#root` and survives a screen change. */}
+      <ToastHost />
     </div>
   );
 }

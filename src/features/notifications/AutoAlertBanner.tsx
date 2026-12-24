@@ -149,7 +149,7 @@ export function AutoAlertBanner({ items, onNavigate }: AutoAlertBannerProps) {
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <span
-                  className={`mr-2 inline-flex items-center rounded-full px-2 py-0.5 text-[0.75rem] font-medium ${SEVERITY_BADGE[n.severity] ?? SEVERITY_BADGE.info}`}
+                  className={`mr-2 inline-flex items-center rounded-full px-2 py-0.5 text-[0.8125rem] font-medium ${SEVERITY_BADGE[n.severity] ?? SEVERITY_BADGE.info}`}
                 >
                   {NOTIFICATIONS.severityLabel(n.severity)}
                 </span>

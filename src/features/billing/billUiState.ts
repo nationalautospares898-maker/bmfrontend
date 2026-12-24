@@ -45,6 +45,8 @@ import type { ErrorCode } from '@/api/errors';
 export type Conflict =
   | { kind: 'error'; code: ErrorCode; details: Record<string, unknown> }
   | { kind: 'money'; message: string }
+  /** A new item was added to the bill and nobody has typed its price. */
+  | { kind: 'price'; itemName: string }
   | { kind: 'unconfirmed'; stale: boolean }
   | null;
 

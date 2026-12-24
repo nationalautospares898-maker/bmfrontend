@@ -275,13 +275,12 @@ test.describe('M25 — the back-office screens load and show real data', () => {
     await stub(page, OWNER_PERMISSIONS);
     await open(page);
 
-    await page.getByRole('button', { name: 'Stock', exact: true }).click();
-    // `exact: true`: the quantity cell's own `+`/`-` buttons carry an aria-label
-    // naming the product too ("Increase/Decrease stock of Tie Rod End Bolero", owner
-    // request 2026-11-10), so its *computed* accessible name now also contains this
-    // product's name and an unscoped match is ambiguous between the two cells.
+    await page.getByRole('button', { name: 'Inventory', exact: true }).click();
+    await page.getByRole('tab', { name: /^All items/ }).click();
+    // The name itself: the buttons on the row are labelled with it too, and the badge
+    // shares its cell.
     await expect(
-      page.getByRole('cell', { name: 'Tie Rod End Bolero', exact: true }),
+      page.getByRole('table').getByText('Tie Rod End Bolero', { exact: true }),
     ).toBeVisible();
     // 4 on hand against a reorder level of 10. The badge is words, not just a colour.
     //
@@ -364,7 +363,8 @@ test.describe('SECURITY.md §3 — the shell gates on permission, not the screen
     await stub(page, CASHIER_PERMISSIONS, 'cashier');
     await open(page);
 
-    await page.getByRole('button', { name: 'Stock', exact: true }).click();
+    await page.getByRole('button', { name: 'Inventory', exact: true }).click();
+    await page.getByRole('tab', { name: /^All items/ }).click();
     await expect(page.getByRole('cell', { name: 'Tie Rod End Bolero' })).toBeVisible();
     // `inventory.adjust` is absent, so the control is too.
     await expect(page.getByRole('button', { name: 'Adjust' })).toHaveCount(0);

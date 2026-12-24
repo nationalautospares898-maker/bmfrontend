@@ -197,7 +197,7 @@ describe('new item versus existing item', () => {
       min: '2',
       qty: '6',
     });
-    await screen.findAllByText(/no longer stocked/);
+    await screen.findAllByText(/was deleted/);
     await user.click(screen.getByRole('button', { name: 'Save these items' }));
 
     expect(saveStockEntries).not.toHaveBeenCalled();

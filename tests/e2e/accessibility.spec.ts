@@ -144,7 +144,7 @@ const SCREENS = [
   'Billing',
   'Daily Bills',
   'Credit Bills',
-  'Stock',
+  'Inventory',
   'Customers',
   'Saving and syncing',
 ] as const;
@@ -175,6 +175,21 @@ test.describe('axe, in Chromium, on every screen', () => {
       ).toEqual([]);
     });
   }
+});
+
+test('the stock list, with a price being edited, has no serious or critical violation', async ({
+  page,
+}) => {
+  await stubApi(page, OWNER_PERMISSIONS);
+  await openApp(page);
+  await page.getByRole('button', { name: 'Inventory', exact: true }).click();
+  await page.getByRole('tab', { name: /^All items/ }).click();
+  await page
+    .getByRole('button', { name: /^Change the price of/ })
+    .first()
+    .click();
+  const serious = blocking(await analyse(page));
+  expect(serious, describe(serious)).toEqual([]);
 });
 
 test.describe('colour contrast is genuinely evaluated, not skipped', () => {
@@ -224,7 +239,7 @@ test.describe('colour contrast is genuinely evaluated, not skipped', () => {
     await stubApi(page, OWNER_PERMISSIONS);
     await openApp(page);
 
-    for (const screen of ['Stock', 'Saving and syncing'] as const) {
+    for (const screen of ['Inventory', 'Saving and syncing'] as const) {
       await page.getByRole('button', { name: screen, exact: true }).click();
       // Not `networkidle` — see the identical comment in the sweep above.
       await expect(page.getByRole('status')).toHaveCount(0);
@@ -302,9 +317,9 @@ test.describe('names, structure and the keyboard', () => {
     await expect(
       page.getByRole('button', { name: 'Billing', exact: true }),
     ).toHaveAttribute('aria-current', 'page');
-    await page.getByRole('button', { name: 'Stock', exact: true }).click();
+    await page.getByRole('button', { name: 'Inventory', exact: true }).click();
     await expect(
-      page.getByRole('button', { name: 'Stock', exact: true }),
+      page.getByRole('button', { name: 'Inventory', exact: true }),
     ).toHaveAttribute('aria-current', 'page');
   });
 
