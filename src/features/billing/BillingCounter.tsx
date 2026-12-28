@@ -57,9 +57,10 @@
  * own payload, and is untouched by any of this (ADR-028).
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { FinalizeResponse } from '@/api/types';
+import { locations as locationsApi } from '@/api/endpoints';
+import type { FinalizeResponse, ProductLocationCode } from '@/api/types';
 import type { LocalDraft } from '@/db/schema';
 import type { MoneyPolicy } from '@/lib/money';
 import { BILLING, OFFLINE } from '@/lib/strings';
@@ -204,6 +205,59 @@ export function BillingCounter({
   const maxStart = Math.max(0, drafts.length - VISIBLE_BILLS);
   const start = Math.min(Math.max(0, windowStart), maxStart);
   const visible = drafts.slice(start, start + VISIBLE_BILLS);
+
+  // Batch-load authoritative storage placements once for all open bill lines (no N+1).
+  // Re-runs when the unique product set changes, on mount (so moving a part in
+  // "Where it is kept" and returning to Billing shows the fresh location), when coming
+  // back online, and when the tab regains visibility.
+  const openProductIdsKey = useMemo(() => {
+    const ids = new Set<string>();
+    for (const draft of drafts) {
+      for (const line of draft.lines) ids.add(line.product_id);
+    }
+    return Array.from(ids).sort().join(',');
+  }, [drafts]);
+
+  const [productLocations, setProductLocations] = useState<
+    Record<string, readonly ProductLocationCode[]>
+  >({});
+  const [checkedLocationIds, setCheckedLocationIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+
+  useEffect(() => {
+    if (!online || !openProductIdsKey) return;
+    const ids = openProductIdsKey.split(',');
+    let controller: AbortController | null = null;
+    const fetchLocations = () => {
+      controller?.abort();
+      const next = new AbortController();
+      controller = next;
+      void locationsApi
+        .forProducts(ids, next.signal)
+        .then((response) => {
+          if (next.signal.aborted) return;
+          const map: Record<string, readonly ProductLocationCode[]> = {};
+          for (const entry of response.items) {
+            map[entry.product_id] = entry.locations;
+          }
+          setProductLocations(map);
+          setCheckedLocationIds(new Set(ids));
+        })
+        .catch(() => {
+          // Location display is informational only: never disrupt billing on failure.
+        });
+    };
+    fetchLocations();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') fetchLocations();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      controller?.abort();
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [online, openProductIdsKey]);
 
   /**
    * Put the caret in a bill's first free Item cell.
@@ -415,6 +469,8 @@ export function BillingCounter({
           <BillPanel
             key={draft.id}
             draft={draft}
+            productLocations={productLocations}
+            checkedLocationIds={checkedLocationIds}
             // Its place in the open tabs, not an invoice number. There is still no
             // invoice number anywhere in this application (OD-3).
             position={drafts.findIndex((candidate) => candidate.id === draft.id) + 1}

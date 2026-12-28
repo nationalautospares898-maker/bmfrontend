@@ -53,6 +53,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import type { ProductLocationCode } from '@/api/types';
 import type { LocalDraftLine } from '@/db/schema';
 import { formatForScreen, tryParseMoney, parseMoney, ZERO } from '@/lib/money';
 import { BILLING } from '@/lib/strings';
@@ -79,6 +80,10 @@ export interface BillGridProps {
   /** The bill these rows belong to; used only to keep each cell's DOM `id` unique. */
   billId: string;
   lines: readonly LocalDraftLine[];
+  /** Authoritative saved placements keyed by `product_id`. Informational only. */
+  productLocations?: Readonly<Record<string, readonly ProductLocationCode[]>> | undefined;
+  /** Product IDs the server has already answered for (avoids flashing pending). */
+  checkedLocationIds?: ReadonlySet<string> | undefined;
   readOnly: boolean;
   online: boolean;
   /** `billing.price.override`. Without it the Price cell is read-only, not hidden. */
@@ -107,6 +112,8 @@ export interface BillGridProps {
 export function BillGrid({
   billId,
   lines,
+  productLocations,
+  checkedLocationIds,
   readOnly,
   online,
   canOverridePrice,
@@ -389,6 +396,12 @@ export function BillGrid({
                         row={row}
                         billId={billId}
                         line={line}
+                        locations={line ? productLocations?.[line.product_id] : undefined}
+                        locationChecked={
+                          line
+                            ? (checkedLocationIds?.has(line.product_id) ?? false)
+                            : false
+                        }
                         online={online}
                         readOnly={readOnly}
                         canCreateProduct={canCreateProduct}

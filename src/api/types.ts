@@ -212,6 +212,11 @@ export type PlacedProductList = Schemas['PlacedProductListOut'];
 export type PlacementPath = Schemas['PlacementPathOut'];
 export type PlacementPathList = Schemas['PlacementPathListOut'];
 
+/** Compact billing display code (`G1R3S2`) with full godam/rack/shelf names. */
+export type ProductLocationCode = Schemas['ProductLocationCodeOut'];
+export type ProductLocationGroup = Schemas['ProductLocationGroupOut'];
+export type ProductLocationsList = Schemas['ProductLocationsOut'];
+
 /** `godam` | `rack` | `shelf`, narrowed from the server's open `kind` string. */
 export type LocationKind = 'godam' | 'rack' | 'shelf';
 

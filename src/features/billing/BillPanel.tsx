@@ -51,7 +51,12 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import { ApiError, describeError, fieldErrors } from '@/api/errors';
 import { customers as customersApi, invoices } from '@/api/endpoints';
-import type { DirectoryCustomer, FinalizeResponse, PrintPayload } from '@/api/types';
+import type {
+  DirectoryCustomer,
+  FinalizeResponse,
+  PrintPayload,
+  ProductLocationCode,
+} from '@/api/types';
 import type { LocalDraft, LocalDraftLine } from '@/db/schema';
 import { asText } from '@/lib/format';
 import { uuidv7 } from '@/lib/ids';
@@ -89,6 +94,10 @@ export interface PrintRequest {
 
 export interface BillPanelProps {
   draft: LocalDraft;
+  /** Authoritative saved placements keyed by `product_id`. Informational only. */
+  productLocations?: Readonly<Record<string, readonly ProductLocationCode[]>> | undefined;
+  /** Product IDs the server has already answered for (avoids flashing pending). */
+  checkedLocationIds?: ReadonlySet<string> | undefined;
   /** Where this bill sits in the open tabs. Shown on the column, never on an invoice. */
   position: number;
   /** Whether this is the column the keyboard shortcuts act on. */
@@ -125,6 +134,8 @@ export interface BillPanelProps {
 
 export function BillPanel({
   draft,
+  productLocations,
+  checkedLocationIds,
   position,
   active,
   onActivate,
@@ -515,6 +526,8 @@ export function BillPanel({
         <BillGrid
           billId={draft.id}
           lines={draft.lines}
+          productLocations={productLocations}
+          checkedLocationIds={checkedLocationIds}
           readOnly={draft.status === 'finalized' || busy}
           online={online}
           canOverridePrice={canOverridePrice}

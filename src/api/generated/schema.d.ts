@@ -2483,6 +2483,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/locations/for-products": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Placements For Products
+         * @description Batch placement lookup for Billing: comma-separated UUIDs in one query.
+         */
+        get: operations["list_placements_for_products_api_v1_locations_for_products_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/locations": {
         parameters: {
             query?: never;
@@ -4659,6 +4679,56 @@ export interface components {
             hsn_code?: string | null;
             /** Id */
             id?: string | null;
+        };
+        /**
+         * ProductLocationCodeOut
+         * @description One compact placement code for billing display, preserving godam, rack and shelf.
+         */
+        ProductLocationCodeOut: {
+            /** Code */
+            code: string;
+            /**
+             * Shelf Id
+             * Format: uuid
+             */
+            shelf_id: string;
+            /** Shelf Name */
+            shelf_name: string;
+            /**
+             * Rack Id
+             * Format: uuid
+             */
+            rack_id: string;
+            /** Rack Name */
+            rack_name: string;
+            /**
+             * Godam Id
+             * Format: uuid
+             */
+            godam_id: string;
+            /** Godam Name */
+            godam_name: string;
+            /** Godam Sequence No */
+            godam_sequence_no: number;
+            /** Rack Sequence No */
+            rack_sequence_no: number;
+            /** Shelf Sequence No */
+            shelf_sequence_no: number;
+        };
+        /** ProductLocationGroupOut */
+        ProductLocationGroupOut: {
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Locations */
+            locations: components["schemas"]["ProductLocationCodeOut"][];
+        };
+        /** ProductLocationsOut */
+        ProductLocationsOut: {
+            /** Items */
+            items: components["schemas"]["ProductLocationGroupOut"][];
         };
         /** ProductOut */
         ProductOut: {
@@ -10180,6 +10250,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PlacementPathListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_placements_for_products_api_v1_locations_for_products_get: {
+        parameters: {
+            query: {
+                product_ids: string;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-device-id"?: string | null;
+                "x-counter-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductLocationsOut"];
                 };
             };
             /** @description Validation Error */

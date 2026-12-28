@@ -507,6 +507,9 @@ describe('items with no shelf', () => {
     render(<LocationsView canEdit online />);
     expect(await screen.findByText('Radiator cap')).toBeInTheDocument();
     expect(screen.getByText(/Not kept anywhere yet \(1\)/)).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Choose a shelf for Radiator cap' }),
+    ).toBeInTheDocument();
   });
 
   it('is still shown when everything has a place', async () => {

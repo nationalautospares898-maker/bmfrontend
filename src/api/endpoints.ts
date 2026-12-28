@@ -41,6 +41,7 @@ import type {
   NotificationListResponse,
   PlacedProductList,
   PlacementPathList,
+  ProductLocationsList,
   Order,
   OrderListResponse,
   ReminderListResponse,
@@ -1228,6 +1229,18 @@ export const locations = {
     return data(
       api.get<PlacementPathList>('/locations/for-product', {
         params: { product_id: productId },
+      }),
+    );
+  },
+  /** Batch placement lookup for Billing (one request for all open bill lines). */
+  forProducts(
+    productIds: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<ProductLocationsList> {
+    return data(
+      api.get<ProductLocationsList>('/locations/for-products', {
+        params: { product_ids: productIds.join(',') },
+        ...(signal ? { signal } : {}),
       }),
     );
   },

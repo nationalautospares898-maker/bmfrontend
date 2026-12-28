@@ -80,7 +80,8 @@ export const NAV = {
    * and every API path still say `stock`, because they name the quantity rather than the
    * section — and renaming those would be a far larger change than the owner asked for.
    */
-  stock: 'Inventory',
+  stock: 'Stock',
+  locations: 'Inventory',
   customers: 'Customers',
   orders: 'Orders',
   sync: 'Saving and syncing',
@@ -212,6 +213,8 @@ export const BILLING = {
   addMissingItemFailed: 'The new item could not be added. Press Enter to try again.',
   /** Beside the name on the bill row, until the bill is completed. */
   newItemTag: 'new item',
+  locationPending: 'Location pending',
+  locationPendingTitle: 'In inventory, no storage location assigned yet',
   newItemNeedsPriceTitle: 'A new item has no price yet',
   newItemNeedsPrice: (name: string) =>
     `Type the price for “${name}” in its Price cell, then complete the bill again.`,
@@ -498,6 +501,7 @@ export const STOCK = {
   sheetKeyboardHint:
     'Tab or the arrow keys move between cells. Enter moves down to the next row.',
   colReference: 'Bill',
+  colLocation: 'Location',
   noReference: '—',
   lowStockHeading: 'Running low',
   lowStockListLabel: 'Items running low',
@@ -782,12 +786,16 @@ export const LOCATIONS = {
     'This only records that the item is no longer kept here. Its stock does not change.',
   removeItemConfirm: 'Yes, take it off',
   itemRemoved: 'Taken off this shelf.',
+  moveItem: 'Move',
+  moveItemLabel: (name: string) => `Move ${name} to another shelf`,
+  moveItemTitle: 'Move this item to another shelf',
+  moved: (name: string) => `${name} moved to the new shelf.`,
 
   // --- not yet placed --------------------------------------------------------------
   unplacedTitle: 'Not kept anywhere yet',
   /** Shown even when it is long: an item nobody can find is the failure to avoid. */
   unplacedExplainer:
-    'These items have no shelf recorded. Open a shelf and use “Put an item here”.',
+    'These inventory items have no shelf recorded. Choose a shelf here, or open a shelf and use “Put an item here”.',
   unplacedEmpty: 'Every item has a place.',
 
   // --- entered while billing, still without an address ------------------------------

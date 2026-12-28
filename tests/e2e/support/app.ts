@@ -249,6 +249,9 @@ export async function stubApi(
   await page.route(`${API}/locations/awaiting-placement`, (route) =>
     json(route, { items: [placed('p3', 'Clutch Wire Ace', 0)], page: ONE_PAGE }),
   );
+  await page.route(`${API}/locations/for-products**`, (route) =>
+    json(route, { items: [] }),
+  );
   await page.route(`${API}/inventory/new-items`, (route) =>
     json(route, {
       items: [

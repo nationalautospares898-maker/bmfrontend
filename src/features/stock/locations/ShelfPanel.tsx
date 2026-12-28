@@ -43,6 +43,8 @@ export interface ShelfPanelProps {
   online: boolean;
   /** Re-reads the tree, whose counts change when an item is placed or removed. */
   onChanged: () => void;
+  /** Opens the shelf picker to move a placed item to another shelf. */
+  onMove?: ((product: PlacedProduct) => void) | undefined;
 }
 
 export function ShelfPanel({
@@ -52,6 +54,7 @@ export function ShelfPanel({
   canEdit,
   online,
   onChanged,
+  onMove,
 }: ShelfPanelProps) {
   const [rows, setRows] = useState<PlacedProduct[] | null>(null);
   const [filter, setFilter] = useState('');
@@ -239,9 +242,20 @@ export function ShelfPanel({
                   </td>
                   {canEdit ? (
                     <td className="py-2">
-                      <Button variant="quiet" onClick={() => setRemoving(row)}>
-                        {LOCATIONS.removeItem(row.name)}
-                      </Button>
+                      <div className="flex flex-wrap gap-1">
+                        {onMove ? (
+                          <Button
+                            variant="quiet"
+                            aria-label={LOCATIONS.moveItemLabel(row.name)}
+                            onClick={() => onMove(row)}
+                          >
+                            {LOCATIONS.moveItem}
+                          </Button>
+                        ) : null}
+                        <Button variant="quiet" onClick={() => setRemoving(row)}>
+                          {LOCATIONS.removeItem(row.name)}
+                        </Button>
+                      </div>
                     </td>
                   ) : null}
                 </tr>

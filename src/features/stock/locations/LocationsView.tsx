@@ -90,6 +90,11 @@ export function LocationsView({ canEdit, online }: LocationsViewProps) {
   const [editing, setEditing] = useState<Editing | null>(null);
   const [removing, setRemoving] = useState<StorageLocation | null>(null);
   const [addressing, setAddressing] = useState<PlacedProduct | null>(null);
+  const [moving, setMoving] = useState<{
+    product: PlacedProduct;
+    fromShelfId: string;
+  } | null>(null);
+  const [shelfVersion, setShelfVersion] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -240,18 +245,24 @@ export function LocationsView({ canEdit, online }: LocationsViewProps) {
 
       {shelf && rack && godam ? (
         <ShelfPanel
+          key={`${shelf.location.id}-${shelfVersion}`}
           shelf={shelf.location}
           rackName={rack.location.name}
           godamName={godam.location.name}
           canEdit={canEdit}
           online={online}
+          onMove={
+            canEdit
+              ? (product) => setMoving({ product, fromShelfId: shelf.location.id })
+              : undefined
+          }
           onChanged={() => void load()}
         />
       ) : null}
 
       <AwaitingSection items={awaiting} canEdit={canEdit} onGiveAddress={setAddressing} />
 
-      <UnplacedSection items={unplaced} />
+      <UnplacedSection items={unplaced} canEdit={canEdit} onGiveAddress={setAddressing} />
 
       {editing ? (
         <EditDialog
@@ -301,6 +312,32 @@ export function LocationsView({ canEdit, online }: LocationsViewProps) {
             if (saved) {
               setNotice(LOCATIONS.addressSaved(addressing.name));
               setAddressing(null);
+            }
+          }}
+        />
+      ) : null}
+
+      {moving && godams ? (
+        <AddressDialog
+          product={moving.product}
+          godams={godams}
+          title={LOCATIONS.moveItemTitle}
+          onClose={() => setMoving(null)}
+          onSave={async (newShelfId) => {
+            if (newShelfId === moving.fromShelfId) {
+              setMoving(null);
+              return;
+            }
+            // Place first, then unplace old: a half-finished move leaves the part
+            // findable in both places rather than neither (locations.py contract).
+            const saved = await run(async () => {
+              await locations.place(newShelfId, moving.product.product_id);
+              await locations.unplace(moving.fromShelfId, moving.product.product_id);
+            });
+            if (saved) {
+              setShelfVersion((v) => v + 1);
+              setNotice(LOCATIONS.moved(moving.product.name));
+              setMoving(null);
             }
           }}
         />
@@ -862,11 +899,13 @@ function EditDialog({
 function AddressDialog({
   product,
   godams,
+  title = LOCATIONS.giveAddressTitle,
   onClose,
   onSave,
 }: {
   product: PlacedProduct;
   godams: readonly GodamNode[];
+  title?: string;
   onClose: () => void;
   onSave: (shelfId: string) => Promise<void>;
 }) {
@@ -886,7 +925,7 @@ function AddressDialog({
   return (
     <Dialog
       open
-      title={LOCATIONS.giveAddressTitle}
+      title={title}
       {...(saving ? {} : { onDismiss: onClose })}
       actions={
         <>
@@ -1043,7 +1082,15 @@ function AwaitingSection({
  * from "nothing is missing" — and on the day the first godam is created every item in
  * the shop is in here.
  */
-function UnplacedSection({ items }: { items: PlacedProduct[] | null }) {
+function UnplacedSection({
+  items,
+  canEdit,
+  onGiveAddress,
+}: {
+  items: PlacedProduct[] | null;
+  canEdit: boolean;
+  onGiveAddress: (product: PlacedProduct) => void;
+}) {
   if (items === null) return null;
   return (
     <section className="rounded-lg border border-slate-300 bg-slate-50 p-4">
@@ -1062,12 +1109,24 @@ function UnplacedSection({ items }: { items: PlacedProduct[] | null }) {
             {items.map((item) => (
               <li
                 key={item.product_id}
-                className="rounded border border-slate-200 bg-white px-2 py-1"
+                className="flex items-center gap-2 rounded border border-slate-200 bg-white px-2 py-1"
               >
-                <span className="font-medium">{item.name}</span>{' '}
-                <span className="text-xs text-slate-600">
-                  {formatQuantity(parseMoney(item.stock_quantity))}
+                <span>
+                  <span className="font-medium">{item.name}</span>{' '}
+                  <span className="text-xs text-slate-600">
+                    {formatQuantity(parseMoney(item.stock_quantity))}
+                  </span>
                 </span>
+                {canEdit ? (
+                  <Button
+                    variant="secondary"
+                    className="min-h-8! px-2! py-0.5! text-xs!"
+                    aria-label={LOCATIONS.giveAddress(item.name)}
+                    onClick={() => onGiveAddress(item)}
+                  >
+                    {LOCATIONS.giveAddressButton}
+                  </Button>
+                ) : null}
               </li>
             ))}
           </ul>

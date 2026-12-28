@@ -48,9 +48,9 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { catalog, inventory } from '@/api/endpoints';
 import { ApiError, describeError } from '@/api/errors';
 import * as catalogCache from '@/db/catalogCache';
-import type { Product } from '@/api/types';
+import type { Product, ProductLocationCode } from '@/api/types';
 import type { LocalDraftLine } from '@/db/schema';
-import { BILLING } from '@/lib/strings';
+import { BILLING, LOCATIONS } from '@/lib/strings';
 
 const DEBOUNCE_MS = 120;
 
@@ -159,6 +159,10 @@ export interface ItemCellProps {
   billId: string;
   /** `undefined` for one of the empty rows below the last item. */
   line: LocalDraftLine | undefined;
+  /** Saved storage placements for this line's product, ordered deterministically. */
+  locations?: readonly ProductLocationCode[] | undefined;
+  /** True once the server answered for this line's product (avoids flashing pending). */
+  locationChecked?: boolean | undefined;
   online: boolean;
   readOnly: boolean;
   /**
@@ -175,6 +179,8 @@ export function ItemCell({
   row,
   billId,
   line,
+  locations: placements,
+  locationChecked = false,
   online,
   readOnly,
   canCreateProduct,
@@ -523,9 +529,28 @@ export function ItemCell({
           name in full, and the stock figure is advisory here in any case, because the
           server decides at finalisation (ADR-006).
         */}
-        <span className="max-w-full shrink-0 truncate font-medium">
-          {line.product_name}
-        </span>
+        <span className="min-w-0 shrink truncate font-medium">{line.product_name}</span>
+        {placements && placements.length > 0 && placements[0] ? (
+          <span
+            data-testid="item-location"
+            title={placements
+              .map((p) => LOCATIONS.path(p.godam_name, p.rack_name, p.shelf_name))
+              .join(' · ')}
+            className="shrink-0 rounded bg-slate-100 px-1 py-0.5 font-mono text-xs font-medium text-slate-700"
+          >
+            {placements.length > 1
+              ? `${placements[0].code} +${placements.length - 1}`
+              : placements[0].code}
+          </span>
+        ) : locationChecked && !line.new_item ? (
+          <span
+            data-testid="item-location-pending"
+            title={BILLING.locationPendingTitle}
+            className="shrink-0 rounded bg-amber-100 px-1 py-0.5 text-[11px] font-medium text-amber-900"
+          >
+            {BILLING.locationPending}
+          </span>
+        ) : null}
         <span className="min-w-0 flex-1 truncate text-xs text-slate-500">
           {line.sku ? <span>{line.sku}</span> : null}
           {/* The stock the client last knew, with its age. */}

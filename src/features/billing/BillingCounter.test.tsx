@@ -57,6 +57,7 @@ const mocks = vi.hoisted(() => ({
   customerUpsert: vi.fn(),
   mechanicSearch: vi.fn(),
   mechanicEnsure: vi.fn(),
+  locationsForProducts: vi.fn(),
 }));
 
 vi.mock('@/api/endpoints', () => ({
@@ -66,6 +67,7 @@ vi.mock('@/api/endpoints', () => ({
     prepareNewItems: mocks.prepareNewItems,
   },
   invoices: { get: vi.fn(), recordPrintEvent: vi.fn() },
+  locations: { forProducts: mocks.locationsForProducts },
   sales: { finalize: mocks.finalize },
   sync: { catalogDelta: vi.fn() },
   drafts: { upsert: mocks.draftUpsert },
@@ -78,6 +80,7 @@ beforeEach(async () => {
   mocks.draftUpsert.mockResolvedValue({ version: 1 });
   mocks.customerSearch.mockResolvedValue({ items: [], page: {} });
   mocks.mechanicSearch.mockResolvedValue({ items: [], page: {} });
+  mocks.locationsForProducts.mockResolvedValue({ items: [] });
   mocks.mechanicEnsure.mockResolvedValue({
     id: 'm1',
     name: 'Ramesh',
@@ -2036,5 +2039,203 @@ describe('keyboard: the bill header carries on to the grid', () => {
     // there. The point is that the arrows moved the caret rather than being swallowed.
     expect(vehicle).toHaveValue('KAX01');
     expect(document.activeElement).toBe(vehicle);
+  });
+});
+
+describe('storage location display in Billing', () => {
+  const LOC_P1 = {
+    code: 'G1R3S2',
+    shelf_id: 's1',
+    shelf_name: 'R3S2',
+    rack_id: 'r3',
+    rack_name: 'Rack 3',
+    godam_id: 'g1',
+    godam_name: 'Godam 1',
+    godam_sequence_no: 1,
+    rack_sequence_no: 3,
+    shelf_sequence_no: 2,
+  };
+  const LOC_P2 = {
+    code: 'G2R1S1',
+    shelf_id: 's2',
+    shelf_name: 'R1S1',
+    rack_id: 'r1',
+    rack_name: 'Rack 1',
+    godam_id: 'g2',
+    godam_name: 'Main Store',
+    godam_sequence_no: 2,
+    rack_sequence_no: 1,
+    shelf_sequence_no: 1,
+  };
+
+  it('shows compact location beside selected product, keeps it across qty/price edits, and hides on removal', async () => {
+    mocks.locationsForProducts.mockResolvedValue({
+      items: [{ product_id: 'p1', locations: [LOC_P1] }],
+    });
+    const draftId = useBillingStore.getState().activeDraftId!;
+    await useBillingStore.getState().addLine(draftId, {
+      product_id: 'p1',
+      product_name: 'AIR FILTER UT AL',
+      sku: 'AF-100',
+      unit_code: 'NOS',
+      quantity: '1.000',
+      unit_price: '250.0000',
+      catalog_price_at_add: '250.0000',
+      price_source: 'catalog',
+      discount_percent: '0.000',
+      known_stock: '10.000',
+      stock_as_of: '2026-12-27T10:00:00Z',
+    });
+
+    const user = userEvent.setup();
+    render(<BillingCounter policy={POLICY} online canBill canOverridePrice />);
+
+    const badge = await screen.findByTestId('item-location');
+    expect(badge).toHaveTextContent('G1R3S2');
+    expect(badge).toHaveAttribute('title', 'Godam 1 › Rack 3 › R3S2');
+
+    // Editing quantity and price preserves the location and does not refetch.
+    const callsBefore = mocks.locationsForProducts.mock.calls.length;
+    const qty = screen.getByLabelText('Quantity, row 1');
+    await user.clear(qty);
+    await user.type(qty, '3{Enter}');
+    const price = screen.getByLabelText('Price, row 1');
+    await user.clear(price);
+    await user.type(price, '300{Enter}');
+    expect(screen.getByTestId('item-location')).toHaveTextContent('G1R3S2');
+    expect(mocks.locationsForProducts.mock.calls.length).toBe(callsBefore);
+
+    // Removing the product removes its location badge.
+    await user.click(screen.getByRole('button', { name: 'Remove AIR FILTER UT AL' }));
+    await waitFor(() => expect(screen.queryByTestId('item-location')).toBeNull());
+  });
+
+  it('shows no misleading location for unplaced products and batches multiple open bills', async () => {
+    mocks.locationsForProducts.mockResolvedValue({
+      items: [
+        { product_id: 'p1', locations: [LOC_P1] },
+        { product_id: 'p2', locations: [LOC_P2, LOC_P1] },
+      ],
+    });
+    const bill1 = useBillingStore.getState().activeDraftId!;
+    const bill2 = (await useBillingStore.getState().newDraft())!;
+
+    await useBillingStore.getState().addLine(bill1, {
+      product_id: 'p1',
+      product_name: 'AIR FILTER UT AL',
+      sku: null,
+      unit_code: 'NOS',
+      quantity: '1.000',
+      unit_price: '250.0000',
+      catalog_price_at_add: '250.0000',
+      price_source: 'catalog',
+      discount_percent: '0.000',
+      known_stock: '10.000',
+      stock_as_of: null,
+    });
+    await useBillingStore.getState().addLine(bill1, {
+      product_id: 'p-unplaced',
+      product_name: 'LOOSE NUT',
+      sku: null,
+      unit_code: 'NOS',
+      quantity: '1.000',
+      unit_price: '10.0000',
+      catalog_price_at_add: '10.0000',
+      price_source: 'catalog',
+      discount_percent: '0.000',
+      known_stock: '5.000',
+      stock_as_of: null,
+    });
+    await useBillingStore.getState().addLine(bill2, {
+      product_id: 'p2',
+      product_name: 'CLUTCH PLATE',
+      sku: null,
+      unit_code: 'NOS',
+      quantity: '1.000',
+      unit_price: '500.0000',
+      catalog_price_at_add: '500.0000',
+      price_source: 'catalog',
+      discount_percent: '0.000',
+      known_stock: '4.000',
+      stock_as_of: null,
+    });
+
+    render(<BillingCounter policy={POLICY} online canBill canOverridePrice />);
+
+    await waitFor(() => {
+      expect(screen.getAllByTestId('item-location')).toHaveLength(2);
+    });
+    // One batched call covers all three unique ids across both open bills.
+    expect(mocks.locationsForProducts).toHaveBeenCalledTimes(1);
+    const requestedIds = mocks.locationsForProducts.mock.calls[0]?.[0] as string[];
+    expect(requestedIds).toEqual(['p-unplaced', 'p1', 'p2']);
+
+    const badges = screen.getAllByTestId('item-location');
+    expect(badges[0]).toHaveTextContent('G1R3S2');
+    expect(badges[1]).toHaveTextContent('G2R1S1 +1');
+    expect(badges[1]).toHaveAttribute(
+      'title',
+      'Main Store › Rack 1 › R1S1 · Godam 1 › Rack 3 › R3S2',
+    );
+    // Unplaced inventory item displays subtle "Location pending" warning indicator.
+    const pending = screen.getAllByTestId('item-location-pending');
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toHaveTextContent('Location pending');
+  });
+
+  it('does not show Location pending on an unregistered new item typed in Billing', async () => {
+    mocks.locationsForProducts.mockResolvedValue({ items: [] });
+    const draftId = useBillingStore.getState().activeDraftId!;
+    await useBillingStore.getState().addLine(draftId, {
+      product_id: 'p-new',
+      product_name: 'BRAND NEW PART',
+      sku: null,
+      unit_code: 'NOS',
+      quantity: '1.000',
+      unit_price: '0.0000',
+      catalog_price_at_add: '0.0000',
+      price_source: 'catalog',
+      discount_percent: '0.000',
+      known_stock: null,
+      stock_as_of: null,
+      new_item: true,
+    });
+    render(<BillingCounter policy={POLICY} online canBill canOverridePrice />);
+    await waitFor(() => expect(mocks.locationsForProducts).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('item-location')).toBeNull();
+    expect(screen.queryByTestId('item-location-pending')).toBeNull();
+    expect(screen.getByText('new item')).toBeInTheDocument();
+  });
+
+  it('refreshes location after remounting (e.g. returning from Where it is kept)', async () => {
+    const draftId = useBillingStore.getState().activeDraftId!;
+    await useBillingStore.getState().addLine(draftId, {
+      product_id: 'p1',
+      product_name: 'AIR FILTER UT AL',
+      sku: null,
+      unit_code: 'NOS',
+      quantity: '1.000',
+      unit_price: '250.0000',
+      catalog_price_at_add: '250.0000',
+      price_source: 'catalog',
+      discount_percent: '0.000',
+      known_stock: '10.000',
+      stock_as_of: null,
+    });
+
+    mocks.locationsForProducts.mockResolvedValueOnce({
+      items: [{ product_id: 'p1', locations: [LOC_P1] }],
+    });
+    const first = render(
+      <BillingCounter policy={POLICY} online canBill canOverridePrice />,
+    );
+    expect(await screen.findByTestId('item-location')).toHaveTextContent('G1R3S2');
+    first.unmount();
+
+    mocks.locationsForProducts.mockResolvedValueOnce({
+      items: [{ product_id: 'p1', locations: [LOC_P2] }],
+    });
+    render(<BillingCounter policy={POLICY} online canBill canOverridePrice />);
+    expect(await screen.findByTestId('item-location')).toHaveTextContent('G2R1S1');
   });
 });

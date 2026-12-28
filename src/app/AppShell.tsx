@@ -121,6 +121,11 @@ const StockScreen = lazy(() =>
     default: module.StockScreen,
   })),
 );
+const LocationsView = lazy(() =>
+  import('@/features/stock/locations/LocationsView').then((module) => ({
+    default: module.LocationsView,
+  })),
+);
 const CustomersScreen = lazy(() =>
   import('@/features/customers/CustomersScreen').then((module) => ({
     default: module.CustomersScreen,
@@ -142,6 +147,7 @@ type Screen =
   | 'credit-bills'
   | 'canceled-bills'
   | 'stock'
+  | 'locations'
   | 'customers'
   | 'orders'
   | 'sync';
@@ -177,8 +183,6 @@ export function AppShell() {
    * general list. Cleared whenever the owner navigates anywhere themselves.
    */
   const [highlightOrderId, setHighlightOrderId] = useState<string | null>(null);
-  /** Which Inventory tab to open on. The menu always means `Where it is kept`. */
-  const [stockOpensOn, setStockOpensOn] = useState<'locations' | 'items'>('locations');
   const [remindersOpen, setRemindersOpen] = useState(false);
   /** The narrow-screen dialog that stands in for the persistent panel below `lg`. */
   const [ordersPanelOpenNarrow, setOrdersPanelOpenNarrow] = useState(false);
@@ -423,6 +427,7 @@ export function AppShell() {
       ? [{ key: 'canceled-bills' as Screen, label: NAV.canceledBills }]
       : []),
     ...(canReadCatalog ? [{ key: 'stock' as Screen, label: NAV.stock }] : []),
+    ...(canReadCatalog ? [{ key: 'locations' as Screen, label: NAV.locations }] : []),
     ...(canReadCredit ? [{ key: 'customers' as Screen, label: NAV.customers }] : []),
     // No permission gate, matching the server (`route_policy.AUTHENTICATED_ONLY_ROUTES`):
     // taking down a phoned-in order is exactly the counter hand's job, not a report.
@@ -477,8 +482,6 @@ export function AppShell() {
           <StatusDot state={online ? 'online' : 'offline'} />
           <NotificationBell
             onNavigate={(target, entityId) => {
-              // An alert is about figures, so it opens the list that shows them.
-              if (target === 'stock') setStockOpensOn('items');
               setScreen(target);
               setHighlightOrderId(target === 'orders' ? (entityId ?? null) : null);
             }}
@@ -623,23 +626,22 @@ export function AppShell() {
               ) : null}
               {screen === 'stock' && canReadCatalog ? (
                 <StockScreen
-                  // Keyed, so an alert opened from inside Inventory still lands on the list.
-                  key={stockOpensOn}
-                  initialView={stockOpensOn}
+                  initialView="items"
                   canAdjust={canAdjustStock}
                   canAddStock={canAddStock}
                   // The shop's own date, so the movement report opens on today rather
                   // than on whatever the browser's clock calls today (FE-E-3).
                   businessDate={bootstrap?.business_date ?? ''}
-                  // Arranging a godam moves no stock, so it asks for `catalog.write`
-                  // alone — narrower than `canAddStock`, which also needs
-                  // `inventory.adjust` because the stock sheet does move stock.
-                  canEditLocations={canWriteCatalog}
                   canEditItems={canWriteCatalog}
-                  // The "put an item here" picker searches the catalog, which falls
-                  // back to the Dexie cache while offline.
-                  online={online}
                 />
+              ) : null}
+              {screen === 'locations' && canReadCatalog ? (
+                <section className="flex flex-col gap-4">
+                  <h2 className="text-xl font-semibold text-[#232852]">
+                    {NAV.locations}
+                  </h2>
+                  <LocationsView canEdit={canWriteCatalog} online={online} />
+                </section>
               ) : null}
               {screen === 'customers' && canReadCredit ? (
                 <CustomersScreen
@@ -678,7 +680,6 @@ export function AppShell() {
                 variant={screen === section.key ? 'primary' : 'secondary'}
                 onClick={() => {
                   setScreen(section.key);
-                  setStockOpensOn('locations');
                   // A notification's highlight is spent the moment the owner
                   // navigates anywhere themselves — it must not reappear on a
                   // later, unrelated visit to Orders.

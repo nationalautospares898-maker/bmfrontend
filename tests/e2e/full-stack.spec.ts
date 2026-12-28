@@ -654,7 +654,7 @@ test('the back-office screens load real server data', async ({ page }) => {
   await signIn(page);
   const { sku } = await createStockedProduct(page);
 
-  await page.getByRole('button', { name: 'Inventory', exact: true }).click();
+  await page.getByRole('button', { name: 'Stock', exact: true }).click();
   await page.getByRole('tab', { name: /^All items/ }).click();
   await expect(page.getByText(new RegExp(`E2E Tie Rod ${sku}`)).first()).toBeVisible({
     timeout: 20_000,
@@ -675,12 +675,15 @@ test('the pencils change a price and a quantity, each on its own', async ({ page
   await signIn(page);
   const { sku } = await createStockedProduct(page);
 
-  await page.getByRole('button', { name: 'Inventory', exact: true }).click();
-  await expect(page.getByRole('tab', { name: 'Where it is kept' })).toHaveAttribute(
+  await page.getByRole('button', { name: 'Stock', exact: true }).click();
+  await expect(page.getByRole('tab', { name: /^All items/ })).toHaveAttribute(
     'aria-selected',
     'true',
   );
-  await page.getByRole('tab', { name: /^All items/ }).click();
+  await expect(page.getByRole('tab', { name: 'Where it is kept' })).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Inventory', exact: true }),
+  ).toBeVisible();
   const row = page
     .getByRole('table', { name: /Stock on hand/i })
     .getByRole('row')

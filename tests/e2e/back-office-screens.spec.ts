@@ -275,7 +275,7 @@ test.describe('M25 — the back-office screens load and show real data', () => {
     await stub(page, OWNER_PERMISSIONS);
     await open(page);
 
-    await page.getByRole('button', { name: 'Inventory', exact: true }).click();
+    await page.getByRole('button', { name: 'Stock', exact: true }).click();
     await page.getByRole('tab', { name: /^All items/ }).click();
     // The name itself: the buttons on the row are labelled with it too, and the badge
     // shares its cell.
@@ -363,7 +363,7 @@ test.describe('SECURITY.md §3 — the shell gates on permission, not the screen
     await stub(page, CASHIER_PERMISSIONS, 'cashier');
     await open(page);
 
-    await page.getByRole('button', { name: 'Inventory', exact: true }).click();
+    await page.getByRole('button', { name: 'Stock', exact: true }).click();
     await page.getByRole('tab', { name: /^All items/ }).click();
     await expect(page.getByRole('cell', { name: 'Tie Rod End Bolero' })).toBeVisible();
     // `inventory.adjust` is absent, so the control is too.

@@ -17,10 +17,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { catalog, inventory } from '@/api/endpoints';
+import { catalog, inventory, locations } from '@/api/endpoints';
 import { ApiError, describeError } from '@/api/errors';
 import type {
   DeletedProducts,
+  ProductLocationCode,
   StockBalance,
   StockMovement,
   WaitingItem,
@@ -30,6 +31,7 @@ import { uuidv7 } from '@/lib/ids';
 import { formatQuantity, parseMoney, tryParseMoney } from '@/lib/money';
 import { normalizeName, normalizeSku } from '@/lib/normalize';
 import {
+  BILLING,
   COMMON,
   DELETED_ITEMS,
   ERRORS,
@@ -40,7 +42,6 @@ import {
 import { showToast } from '@/lib/toast';
 import { DeletedItemsView } from './DeletedItemsView';
 import { EditFigure } from './EditFigure';
-import { LocationsView } from './locations/LocationsView';
 import { isLow } from './lowStock';
 import { MovementReport } from './MovementReport';
 import { NewItemsView } from './NewItemsView';
@@ -105,44 +106,33 @@ export interface StockScreenProps {
    */
   businessDate: string;
   /**
-   * `catalog.write` — whether the godam tree may be rearranged.
-   *
-   * Narrower than `canAddStock`, which also needs `inventory.adjust` because the stock
-   * sheet moves stock. Arranging a godam moves none, so it asks for less (`CLAUDE.md
-   * §5` rule 12 still applies: the server re-checks).
-   */
-  canEditLocations: boolean;
-  /**
    * `catalog.write`. Without it there is no pencil beside a price, no Delete button and
    * no Deleted items tab.
    */
   canEditItems: boolean;
   /**
-   * The tab to open on. `Where it is kept` unless told otherwise (owner request,
-   * 2026-12-24); a low-stock alert asks for the list, which is where the figures are.
+   * The tab to open on. `All items` unless told otherwise.
    */
   initialView?: StockView;
-  /** The location picker searches the catalog, which falls back to the Dexie cache. */
-  online: boolean;
+  /** Kept optional for backwards compatibility with existing callers/tests. */
+  canEditLocations?: boolean;
+  online?: boolean;
 }
 
 export function StockScreen({
   canAdjust,
   canAddStock,
   businessDate,
-  canEditLocations,
   canEditItems,
-  online,
-  initialView = 'locations',
+  initialView = 'items',
 }: StockScreenProps) {
   /**
    * Which question this screen is answering.
    *
    * `items` is the list that has always been here — what do I have, what is running
-   * out. `locations` is the godam tree — where do I find it. `new` is what was created
-   * while billing and has not been added to stock yet. `deleted` is what can still be
-   * brought back. All read the same ledger figures, so they can never disagree about a quantity; they differ only in how the
-   * shop is arranged on screen.
+   * out. `new` is what was created while billing and has not been added to stock yet.
+   * `deleted` is what can still be brought back. Storage locations live in their own
+   * top-level sidebar section ("Where it is kept").
    *
    * Local UI state, never persisted: which tab was open is not something a counter PC
    * should remember across a shift.
@@ -301,6 +291,48 @@ export function StockScreen({
     const waiting = new Set(newItems.map((item) => item.product_id));
     return allRows.filter((row) => !waiting.has(row.product_id));
   }, [allRows, newItems]);
+
+  // Batch-load authoritative storage locations for the Inventory list (informational only).
+  const rowIdsKey = useMemo(
+    () =>
+      rows
+        ? rows
+            .map((r) => r.product_id)
+            .sort()
+            .join(',')
+        : '',
+    [rows],
+  );
+  const [productLocations, setProductLocations] = useState<
+    Record<string, readonly ProductLocationCode[]>
+  >({});
+  const [checkedLocationIds, setCheckedLocationIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+
+  const loadLocations = useCallback(async (idsKey: string, signal?: AbortSignal) => {
+    if (!idsKey) return;
+    const ids = idsKey.split(',');
+    try {
+      const response = await locations.forProducts(ids, signal);
+      if (signal?.aborted) return;
+      const map: Record<string, readonly ProductLocationCode[]> = {};
+      for (const entry of response.items) {
+        map[entry.product_id] = entry.locations;
+      }
+      setProductLocations(map);
+      setCheckedLocationIds(new Set(ids));
+    } catch {
+      // Location display is informational only: never block Inventory on failure.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!rowIdsKey) return;
+    const controller = new AbortController();
+    void loadLocations(rowIdsKey, controller.signal);
+    return () => controller.abort();
+  }, [rowIdsKey, loadLocations]);
 
   /**
    * The inline `[ − ] qty [ + ]` control (owner request, 2026-11-10): a one-unit
@@ -472,8 +504,6 @@ export function StockScreen({
           onReload={() => void loadDeleted()}
           onRestore={(item) => void changeItem('restored', item)}
         />
-      ) : view === 'locations' ? (
-        <LocationsView canEdit={canEditLocations} online={online} />
       ) : view === 'new' ? (
         <NewItemsView
           items={newItems}
@@ -534,7 +564,11 @@ export function StockScreen({
                 {STOCK_COUNT.title}
               </Button>
             ) : null}
-            <Button onClick={() => void Promise.all([load(), loadNewItems()])}>
+            <Button
+              onClick={() =>
+                void Promise.all([load(), loadNewItems(), loadLocations(rowIdsKey)])
+              }
+            >
               {COMMON.refresh}
             </Button>
           </header>
@@ -612,6 +646,9 @@ export function StockScreen({
                     </th>
                     <th scope="col" className="px-3 py-2 text-center">
                       {STOCK.colQuantity}
+                    </th>
+                    <th scope="col" className="px-3 py-2 text-left">
+                      {STOCK.colLocation}
                     </th>
                     <th scope="col" className="px-3 py-2 text-right">
                       {COMMON.actions}
@@ -699,6 +736,45 @@ export function StockScreen({
                             formatQuantity(quantity)
                           )}
                         </td>
+                        <td className="px-3 py-1 text-left">
+                          {(() => {
+                            const placements = productLocations[row.product_id];
+                            const primary = placements?.[0];
+                            if (placements && primary) {
+                              return (
+                                <span
+                                  data-testid="stock-location"
+                                  title={placements
+                                    .map((p) =>
+                                      LOCATIONS.path(
+                                        p.godam_name,
+                                        p.rack_name,
+                                        p.shelf_name,
+                                      ),
+                                    )
+                                    .join(' · ')}
+                                  className="inline-block whitespace-nowrap rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs font-medium text-slate-700"
+                                >
+                                  {placements.length > 1
+                                    ? `${primary.code} +${placements.length - 1}`
+                                    : primary.code}
+                                </span>
+                              );
+                            }
+                            if (checkedLocationIds.has(row.product_id)) {
+                              return (
+                                <span
+                                  data-testid="stock-location-pending"
+                                  title={BILLING.locationPendingTitle}
+                                  className="inline-block whitespace-nowrap rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-900"
+                                >
+                                  {BILLING.locationPending}
+                                </span>
+                              );
+                            }
+                            return null;
+                          })()}
+                        </td>
                         <td className="px-3 py-1">
                           <div className="flex justify-end gap-1">
                             <Button
@@ -785,14 +861,14 @@ function StepButton({
 // --- the views ----------------------------------------------------------------
 
 /**
- * `Where it is kept` / `All items` / `New items` / `Deleted items`.
+ * `All items` / `New items` / `Deleted items`.
  *
- * A real tab strip rather than two buttons: `role="tablist"` with `aria-selected` is
+ * A real tab strip rather than buttons: `role="tablist"` with `aria-selected` is
  * what tells a screen reader these are views of one screen and which is showing.
  * The labels carry the state too, so it is never conveyed by the underline alone
  * (`CLAUDE.md §10`).
  */
-export type StockView = 'items' | 'new' | 'locations' | 'deleted';
+export type StockView = 'items' | 'new' | 'deleted';
 
 function StockTabs({
   view,
@@ -808,7 +884,6 @@ function StockTabs({
   onChange: (next: StockView) => void;
 }) {
   const tabs = [
-    { key: 'locations' as const, label: LOCATIONS.tabByLocation },
     { key: 'items' as const, label: LOCATIONS.tabAllItems },
     {
       key: 'new' as const,

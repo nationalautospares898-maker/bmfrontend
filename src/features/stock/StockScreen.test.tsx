@@ -35,11 +35,14 @@ const deactivate = vi.fn();
 const restore = vi.fn();
 const deleted = vi.fn();
 
+const locationsForProducts = vi.fn();
+
 vi.mock('@/api/endpoints', () => ({
   locations: {
     tree: () => Promise.resolve({ items: [] }),
     unplaced: () => Promise.resolve({ items: [] }),
     awaitingPlacement: () => Promise.resolve({ items: [] }),
+    forProducts: (...args: unknown[]) => locationsForProducts(...args) as unknown,
   },
   catalog: {
     update: (...args: unknown[]) => updateProduct(...args) as unknown,
@@ -99,6 +102,7 @@ beforeEach(() => {
   adjust.mockReset();
   balances.mockResolvedValue({ items: ROWS, as_of: '2026-10-30T10:00:00Z' });
   movements.mockResolvedValue({ items: [], as_of: '2026-10-30T10:00:00Z' });
+  locationsForProducts.mockReset().mockResolvedValue({ items: [] });
   adjust.mockResolvedValue({ movement_id: 'm1' });
   updateProduct.mockReset().mockResolvedValue({ default_selling_price: '375.0000' });
   deactivate.mockReset().mockResolvedValue(undefined);
@@ -1117,19 +1121,47 @@ describe('the pencils', () => {
 });
 
 describe('opening Inventory', () => {
-  it('starts on where stock is kept', () => {
-    render(
-      <StockScreen
-        canAdjust
-        canAddStock
-        canEditLocations
-        canEditItems
-        online
-        businessDate={TODAY}
-      />,
-    );
+  it('opens on All items and excludes Where it is kept', () => {
+    render(<StockScreen canAdjust canAddStock canEditItems businessDate={TODAY} />);
     const tabs = screen.getAllByRole('tab');
-    expect(tabs[0]).toHaveTextContent('Where it is kept');
+    expect(tabs).toHaveLength(3);
+    expect(tabs[0]).toHaveTextContent('All items');
     expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
+    expect(tabs[1]).toHaveTextContent('New items');
+    expect(tabs[2]).toHaveTextContent('Deleted items');
+    expect(screen.queryByRole('tab', { name: 'Where it is kept' })).toBeNull();
+  });
+
+  it('shows compact location codes and Location pending in All items', async () => {
+    locationsForProducts.mockResolvedValue({
+      items: [
+        {
+          product_id: 'p1',
+          locations: [
+            {
+              code: 'G1R3S2',
+              shelf_id: 's1',
+              shelf_name: 'R3S2',
+              rack_id: 'r3',
+              rack_name: 'Rack 3',
+              godam_id: 'g1',
+              godam_name: 'Godam 1',
+              godam_sequence_no: 1,
+              rack_sequence_no: 3,
+              shelf_sequence_no: 2,
+            },
+          ],
+        },
+      ],
+    });
+    render(<StockScreen canAdjust canAddStock canEditItems businessDate={TODAY} />);
+    expect(await screen.findByTestId('stock-location')).toHaveTextContent('G1R3S2');
+    expect(screen.getByTestId('stock-location')).toHaveAttribute(
+      'title',
+      'Godam 1 › Rack 3 › R3S2',
+    );
+    expect(screen.getByTestId('stock-location-pending')).toHaveTextContent(
+      'Location pending',
+    );
   });
 });
