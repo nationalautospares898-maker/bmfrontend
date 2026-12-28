@@ -219,6 +219,7 @@ test.describe('the counter step is gone from the workflow', () => {
       'Daily Bills',
       'Credit Bills',
       'Canceled Bills',
+      'Stock',
       'Inventory',
       'Customers',
       'Orders',
