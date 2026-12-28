@@ -424,18 +424,27 @@ export const STOCK = {
   quickDecrease: (name: string) => `Decrease stock of ${name} by one`,
   // --- the pencils (owner request, 2026-12-24) --------------------------------
   editPrice: (name: string) => `Change the price of ${name}`,
+  editMrp: (name: string) => `Change the MRP of ${name}`,
   editQuantity: (name: string) => `Change the quantity of ${name}`,
   editSave: 'Save',
   editNeedPrice: 'Enter a price above zero.',
+  editNeedMrp: 'Enter a valid MRP (zero or above), or leave blank to clear.',
   editNeedQuantity: 'Enter how many there are now.',
   editPriceSaved: (name: string, price: string) => `${name} is now priced at ${price}`,
+  editMrpSaved: (name: string, mrp: string) =>
+    mrp ? `${name} MRP updated to ${mrp}` : `${name} MRP cleared`,
   editQuantitySaved: (name: string) => `Stock of ${name} updated`,
   /** Kept in the audit record with the correction it explains. */
   editQuantityReason: (before: string, after: string) =>
     `Changed on the Inventory page from ${before} to ${after}`,
   colItem: 'Item',
+  colMrp: 'MRP',
+  colImages: 'Images',
   colQuantity: 'In stock',
   colReorder: 'Reorder at',
+  mrpPending: 'MRP pending',
+  mrpPendingFilter: (count: number) => `MRP pending (${count})`,
+  mrpPendingEmpty: 'Every item has an MRP recorded.',
   lowBadge: 'Running low',
   noReorderLevel: 'Not set',
   viewHistory: 'History',

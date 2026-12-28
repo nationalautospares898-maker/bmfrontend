@@ -633,6 +633,7 @@ export function AppShell() {
                   // than on whatever the browser's clock calls today (FE-E-3).
                   businessDate={bootstrap?.business_date ?? ''}
                   canEditItems={canWriteCatalog}
+                  online={online}
                 />
               ) : null}
               {screen === 'locations' && canReadCatalog ? (

@@ -31,11 +31,13 @@ const mocks = vi.hoisted(() => ({
   createNewItem: vi.fn(),
   mechanicSearch: vi.fn(),
   mechanicEnsure: vi.fn(),
+  locationsForProducts: vi.fn(),
 }));
 
 vi.mock('@/api/endpoints', () => ({
   catalog: { search: mocks.search },
   inventory: { createNewItem: mocks.createNewItem },
+  locations: { forProducts: mocks.locationsForProducts },
   mechanics: { search: mocks.mechanicSearch, ensure: mocks.mechanicEnsure },
 }));
 
@@ -55,6 +57,7 @@ const ADD = { name: 'Add to this bill as a new item' };
 beforeEach(async () => {
   vi.clearAllMocks();
   mocks.search.mockResolvedValue({ items: [], page: {} });
+  mocks.locationsForProducts.mockResolvedValue({ items: [] });
   mocks.createNewItem.mockResolvedValue({
     product: CREATED_PRODUCT,
     awaiting_stock: true,

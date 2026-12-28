@@ -23,21 +23,28 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { locations } from '@/api/endpoints';
+import { catalog, locations } from '@/api/endpoints';
 import { ApiError, describeError } from '@/api/errors';
 import type { PlacedProduct, StorageLocation } from '@/api/types';
 import { Busy, Button, Dialog, Field, Panel } from '@/components/primitives';
 import { ProductSearch, type SearchHit } from '@/features/billing/ProductSearch';
-import { formatQuantity, parseMoney } from '@/lib/money';
+import { formatQuantity, parseMoney, tryParseMoney } from '@/lib/money';
 import { normalizeName, normalizeSku } from '@/lib/normalize';
 import { COMMON, ERRORS, LOCATIONS, STOCK } from '@/lib/strings';
+import { showToast } from '@/lib/toast';
+import { EditFigure } from '../EditFigure';
 import { isLow } from '../lowStock';
+import { ProductImagesDialog } from '../ProductImagesDialog';
 
 export interface ShelfPanelProps {
   shelf: StorageLocation;
+  /** Optional display label (e.g. `A3` when parent rack is renamed to `A`). */
+  shelfLabel?: string;
   /** The names above this shelf, so it can be titled the way it is walked to. */
   rackName: string;
   godamName: string;
+  /** Authoritative compact code using the renamed rack name (e.g. `G1A3`). */
+  shelfCode?: string;
   /** `catalog.write` — without it the panel is read-only. */
   canEdit: boolean;
   online: boolean;
@@ -49,8 +56,10 @@ export interface ShelfPanelProps {
 
 export function ShelfPanel({
   shelf,
+  shelfLabel,
   rackName,
   godamName,
+  shelfCode,
   canEdit,
   online,
   onChanged,
@@ -61,6 +70,7 @@ export function ShelfPanel({
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<PlacedProduct | null>(null);
+  const [imagesFor, setImagesFor] = useState<PlacedProduct | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -143,15 +153,67 @@ export function ShelfPanel({
     }
   }
 
+  async function saveMrp(row: PlacedProduct, typed: string): Promise<string | null> {
+    const trimmed = typed.trim();
+    if (trimmed === '') {
+      try {
+        const saved = await catalog.update(row.product_id, { mrp: null });
+        setRows(
+          (current) =>
+            current?.map((other) =>
+              other.product_id === row.product_id
+                ? { ...other, mrp: saved.mrp ?? null }
+                : other,
+            ) ?? current,
+        );
+        showToast(STOCK.editMrpSaved(row.name, ''));
+        return null;
+      } catch (caught) {
+        return caught instanceof ApiError
+          ? describeError(caught.code).message
+          : ERRORS.unexpected;
+      }
+    }
+    const parsed = tryParseMoney(trimmed);
+    if (!parsed || parsed.lt(0) || parsed.decimalPlaces() > 2) return STOCK.editNeedMrp;
+    try {
+      const saved = await catalog.update(row.product_id, {
+        mrp: parsed.toString(),
+      });
+      setRows(
+        (current) =>
+          current?.map((other) =>
+            other.product_id === row.product_id
+              ? { ...other, mrp: saved.mrp ?? null }
+              : other,
+          ) ?? current,
+      );
+      showToast(STOCK.editMrpSaved(row.name, formatQuantity(parsed)));
+      return null;
+    } catch (caught) {
+      return caught instanceof ApiError
+        ? describeError(caught.code).message
+        : ERRORS.unexpected;
+    }
+  }
+
   return (
     <section className="flex flex-col gap-3 rounded border border-slate-300 bg-white p-3">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h3 className="text-base font-semibold text-[#232852]">
-            {LOCATIONS.shelfItemsTitle(shelf.name)}
+          <h3 className="flex items-center gap-2 text-base font-semibold text-[#232852]">
+            <span>{LOCATIONS.shelfItemsTitle(shelfLabel ?? shelf.name)}</span>
+            {shelfCode ? (
+              <span
+                data-testid="shelf-location-code"
+                className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs font-medium text-slate-700"
+              >
+                {shelfCode}
+              </span>
+            ) : null}
           </h3>
           <p className="text-xs text-slate-600">
-            {LOCATIONS.path(godamName, rackName, shelf.name)}
+            {LOCATIONS.path(godamName, rackName, shelfLabel ?? shelf.name)}
           </p>
           {shelf.note ? (
             <p className="mt-1 text-sm text-slate-700">{shelf.note}</p>
@@ -187,13 +249,21 @@ export function ShelfPanel({
         </Panel>
       ) : (
         <table className="w-full border-collapse text-sm">
-          <caption className="sr-only">{LOCATIONS.shelfItemsTitle(shelf.name)}</caption>
+          <caption className="sr-only">
+            {LOCATIONS.shelfItemsTitle(shelfLabel ?? shelf.name)}
+          </caption>
           <thead>
             <tr className="border-b border-slate-300 text-left">
-              <th scope="col" className="py-2">
+              <th scope="col" className="py-2 pr-3">
                 {LOCATIONS.colItem}
               </th>
-              <th scope="col" className="py-2 text-right">
+              <th scope="col" className="px-3 py-2 text-right">
+                {STOCK.colMrp}
+              </th>
+              <th scope="col" className="px-3 py-2 text-left">
+                {STOCK.colImages}
+              </th>
+              <th scope="col" className="px-3 py-2 text-right">
                 {LOCATIONS.colInStock}
                 {/* The disclaimer rides in the header, where it is read once rather
                     than repeated down every row. */}
@@ -202,7 +272,7 @@ export function ShelfPanel({
                 </span>
               </th>
               {canEdit ? (
-                <th scope="col" className="py-2">
+                <th scope="col" className="py-2 pl-3">
                   {COMMON.actions}
                 </th>
               ) : null}
@@ -211,9 +281,14 @@ export function ShelfPanel({
           <tbody>
             {visible.map((row) => {
               const quantity = parseMoney(row.stock_quantity);
+              const mrp =
+                row.mrp !== null && row.mrp !== undefined
+                  ? formatQuantity(parseMoney(row.mrp))
+                  : '';
+              const imageCount = row.image_count ?? 0;
               return (
                 <tr key={row.product_id} className="border-b border-slate-100">
-                  <td className="py-2">
+                  <td className="py-2 pr-3">
                     {row.name}
                     {row.sku ? (
                       <span className="ml-2 text-xs text-slate-500">{row.sku}</span>
@@ -226,7 +301,55 @@ export function ShelfPanel({
                       </span>
                     ) : null}
                   </td>
-                  <td className="py-2 text-right font-medium tabular-nums">
+                  <td className="px-3 py-2 text-right tabular-nums">
+                    {canEdit ? (
+                      <EditFigure
+                        label={STOCK.editMrp(row.name)}
+                        value={mrp}
+                        onSave={(typed) => saveMrp(row, typed)}
+                      >
+                        {mrp ? (
+                          <span data-testid="shelf-item-mrp">{mrp}</span>
+                        ) : (
+                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-900">
+                            {STOCK.mrpPending}
+                          </span>
+                        )}
+                      </EditFigure>
+                    ) : mrp ? (
+                      <span data-testid="shelf-item-mrp">{mrp}</span>
+                    ) : (
+                      <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-900">
+                        {STOCK.mrpPending}
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-3 py-2 text-left">
+                    {imageCount === 0 && !canEdit ? (
+                      <span className="text-xs text-slate-500">—</span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setImagesFor(row)}
+                        aria-label={
+                          imageCount > 0
+                            ? `${canEdit ? 'Manage' : 'View'} images for ${row.name} (${imageCount})`
+                            : `Add images for ${row.name}`
+                        }
+                        className="inline-flex min-h-8 items-center gap-1 whitespace-nowrap rounded border border-slate-300 bg-white px-2 py-0.5 text-xs font-medium text-[#232852] hover:bg-slate-50"
+                      >
+                        {imageCount > 0 && row.primary_image_url ? (
+                          <img
+                            src={row.primary_image_url}
+                            alt=""
+                            className="h-4 w-4 rounded object-cover"
+                          />
+                        ) : null}
+                        <span>{imageCount > 0 ? `${imageCount} img` : 'Add images'}</span>
+                      </button>
+                    )}
+                  </td>
+                  <td className="px-3 py-2 text-right font-medium tabular-nums">
                     {formatQuantity(quantity)}
                     {isLow({
                       quantity: row.stock_quantity,
@@ -241,7 +364,7 @@ export function ShelfPanel({
                     ) : null}
                   </td>
                   {canEdit ? (
-                    <td className="py-2">
+                    <td className="py-2 pl-3">
                       <div className="flex flex-wrap gap-1">
                         {onMove ? (
                           <Button
@@ -298,6 +421,16 @@ export function ShelfPanel({
           <p className="text-sm">{LOCATIONS.removeItemExplainer}</p>
           <p className="mt-2 text-sm font-medium">{removing.name}</p>
         </Dialog>
+      ) : null}
+      {imagesFor ? (
+        <ProductImagesDialog
+          productId={imagesFor.product_id}
+          productName={imagesFor.name}
+          canEdit={canEdit}
+          online={online}
+          onClose={() => setImagesFor(null)}
+          onChanged={() => void load()}
+        />
       ) : null}
     </section>
   );

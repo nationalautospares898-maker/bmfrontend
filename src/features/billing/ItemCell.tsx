@@ -45,7 +45,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
-import { catalog, inventory } from '@/api/endpoints';
+import { catalog, inventory, locations } from '@/api/endpoints';
 import { ApiError, describeError } from '@/api/errors';
 import * as catalogCache from '@/db/catalogCache';
 import type { Product, ProductLocationCode } from '@/api/types';
@@ -190,6 +190,9 @@ export function ItemCell({
 }: ItemCellProps) {
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<SearchHit[]>([]);
+  const [hitLocations, setHitLocations] = useState<
+    Record<string, readonly ProductLocationCode[]>
+  >({});
   /** `-1` = nothing highlighted, so `Enter` cannot pick a mere suggestion. */
   const [highlighted, setHighlighted] = useState(-1);
   const [open, setOpen] = useState(false);
@@ -266,6 +269,25 @@ export function ItemCell({
         const result = await catalog.search(text, { signal: controller.signal });
         const found = result.items.map(fromProduct);
         setHits(found);
+        setHitLocations({});
+        if (found.length > 0) {
+          void locations
+            .forProducts(
+              found.map((item) => item.productId),
+              controller.signal,
+            )
+            .then((locResp) => {
+              if (controller.signal.aborted) return;
+              const map: Record<string, readonly ProductLocationCode[]> = {};
+              for (const entry of locResp.items) {
+                map[entry.product_id] = entry.locations;
+              }
+              setHitLocations(map);
+            })
+            .catch(() => {
+              // Informational only: never disrupt billing search if locations fail.
+            });
+        }
         // **Not always 0.** A confident match is armed under `Enter` exactly as before,
         // so nothing slows down for the 99% of searches that are a prefix of a real
         // part. A list of mere suggestions starts with no highlight at all.
@@ -650,6 +672,14 @@ export function ItemCell({
               >
                 <span>
                   <span className="font-medium">{hit.name}</span>
+                  {hitLocations[hit.productId]?.[0] ? (
+                    <span
+                      data-testid="autocomplete-location"
+                      className="ml-1.5 rounded bg-slate-100 px-1 py-0.5 font-mono text-[11px] font-medium text-slate-700"
+                    >
+                      {hitLocations[hit.productId]![0]!.code}
+                    </span>
+                  ) : null}
                   {hit.sku ? (
                     <span className="ml-2 text-xs text-slate-500">{hit.sku}</span>
                   ) : null}

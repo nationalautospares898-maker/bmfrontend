@@ -24,6 +24,8 @@ export type MatchInfo = Schemas['MatchOut'];
 export type Named = Schemas['NamedOut'];
 export type ProductCreateRequest = Schemas['ProductCreateRequest'];
 export type ProductUpdateRequest = Schemas['ProductUpdateRequest'];
+export type ProductImage = Schemas['ProductImageOut'];
+export type ProductImageList = Schemas['ProductImageListOut'];
 
 // --- drafts -------------------------------------------------------------------
 

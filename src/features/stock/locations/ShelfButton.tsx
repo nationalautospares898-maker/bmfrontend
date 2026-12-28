@@ -42,6 +42,8 @@ const GAP = 6;
 
 export interface ShelfButtonProps {
   shelf: StorageLocation;
+  /** Optional display label (e.g. `A1` when parent rack is renamed to `A`). */
+  displayName?: string;
   onOpen: () => void;
   className: string;
   children: ReactNode;
@@ -51,6 +53,7 @@ export interface ShelfButtonProps {
 
 export function ShelfButton({
   shelf,
+  displayName,
   onOpen,
   className,
   children,
@@ -133,7 +136,7 @@ export function ShelfButton({
               className="fixed z-40 rounded-lg border border-slate-300 bg-white p-3 text-sm shadow-lg"
             >
               <p className="truncate font-semibold text-[#232852]">
-                {LOCATIONS.shelfItemsTitle(shelf.name)}
+                {LOCATIONS.shelfItemsTitle(displayName ?? shelf.name)}
               </p>
               {shelf.note ? (
                 <p className="truncate text-xs text-slate-600">{shelf.note}</p>

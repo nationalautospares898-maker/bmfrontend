@@ -175,22 +175,91 @@ describe('drilling in', () => {
     ).toBeInTheDocument();
   });
 
-  it('keeps the rack’s number on its box when it is renamed', async () => {
-    // The shelves are numbered from it, so `R1S1` in a box called only `Fast movers`
-    // would come from nowhere.
+  it('replaces the R# identifier with the custom rack name when renamed', async () => {
     const user = userEvent.setup();
     tree.mockResolvedValue({
-      items: [SHOP[0], { ...SHOP[1], name: 'Fast movers' }, SHOP[2]],
+      items: [
+        SHOP[0],
+        { ...SHOP[1], name: 'AS', sequence_no: 1 },
+        SHOP[2],
+        at('r2', 'rack', 'g1', 'Rack 2', {
+          sequence_no: 2,
+          child_count: 0,
+          item_count: 0,
+        }),
+      ],
     });
     render(<LocationsView canEdit online />);
     await loaded();
 
     await user.click(screen.getByRole('button', { name: /^Open Godam 1 / }));
-    const box = await screen.findByRole('button', { name: /^Open R1 Fast movers / });
-    expect(box).toHaveTextContent('R1');
-    expect(
-      screen.getByRole('button', { name: 'Rename Fast movers' }),
-    ).toBeInTheDocument();
+    const renamedBox = await screen.findByRole('button', { name: /^Open AS / });
+    expect(within(renamedBox).getByTestId('rack-card-id')).toHaveTextContent('AS');
+    expect(renamedBox).not.toHaveTextContent('R1');
+    expect(renamedBox.textContent?.match(/\bAS\b/g)).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Rename AS' })).toBeInTheDocument();
+
+    // A default, never-renamed rack keeps its R# badge and default label.
+    const defaultBox = screen.getByRole('button', { name: /^Open R2 Rack 2 / });
+    expect(within(defaultBox).getByTestId('rack-card-id')).toHaveTextContent('R2');
+  });
+
+  it('displays renamed rack shelves as A1/A2/A3 and AS1..AS4 while keeping default R#S# shelves', async () => {
+    const user = userEvent.setup();
+    tree.mockResolvedValue({
+      items: [
+        SHOP[0],
+        { ...SHOP[1], name: 'A', sequence_no: 1 },
+        at('s1', 'shelf', 'r1', 'R1S1', { sequence_no: 1, item_count: 1 }),
+        at('s2', 'shelf', 'r1', 'R1S2', { sequence_no: 2, item_count: 0 }),
+        at('s3', 'shelf', 'r1', 'R1S3', { sequence_no: 3, item_count: 2 }),
+        at('r2', 'rack', 'g1', 'AS', { sequence_no: 2, child_count: 2, item_count: 0 }),
+        at('s21', 'shelf', 'r2', 'R2S1', { sequence_no: 1, item_count: 0 }),
+        at('s24', 'shelf', 'r2', 'R2S4', { sequence_no: 4, item_count: 0 }),
+        at('r3', 'rack', 'g1', 'Rack 3', {
+          sequence_no: 3,
+          child_count: 1,
+          item_count: 0,
+        }),
+        at('s31', 'shelf', 'r3', 'R3S1', { sequence_no: 1, item_count: 0 }),
+      ],
+    });
+    render(<LocationsView canEdit online />);
+    await loaded();
+
+    await user.click(screen.getByRole('button', { name: /^Open Godam 1 / }));
+    const rackAList = within(screen.getByRole('list', { name: 'Shelves on A' }));
+    expect(rackAList.getByText('A1')).toBeInTheDocument();
+    expect(rackAList.getByText('A2')).toBeInTheDocument();
+    expect(rackAList.getByText('A3')).toBeInTheDocument();
+    expect(rackAList.queryByText(/R1S/)).not.toBeInTheDocument();
+
+    const rackASList = within(screen.getByRole('list', { name: 'Shelves on AS' }));
+    expect(rackASList.getByText('AS1')).toBeInTheDocument();
+    expect(rackASList.getByText('AS4')).toBeInTheDocument();
+    expect(rackASList.queryByText(/R2S/)).not.toBeInTheDocument();
+
+    const rack3List = within(screen.getByRole('list', { name: 'Shelves on Rack 3' }));
+    expect(rack3List.getByText('R3S1')).toBeInTheDocument();
+
+    // Opening rack A shows A1/A2/A3 in ShelfStack and keeps G1A3 location code.
+    await user.click(await screen.findByRole('button', { name: /^Open A / }));
+    const stack = within(screen.getByRole('list', { name: 'Shelves on A' }));
+    expect(stack.getByText('A1')).toBeInTheDocument();
+    expect(stack.getByText('A2')).toBeInTheDocument();
+    expect(stack.getByText('A3')).toBeInTheDocument();
+    expect(stack.queryByText(/R1S/)).not.toBeInTheDocument();
+    expect(stack.getAllByTestId('shelf-stack-code').map((el) => el.textContent)).toEqual([
+      'G1A1',
+      'G1A2',
+      'G1A3',
+    ]);
+
+    // Opening shelf A3 shows A3 in ShelfPanel header & breadcrumb and preserves G1A3.
+    await user.click(stack.getByRole('button', { name: /^A3/ }));
+    expect(await screen.findByText('What is on A3')).toBeInTheDocument();
+    expect(screen.getByTestId('shelf-location-code')).toHaveTextContent('G1A3');
+    expect(screen.getByText('Godam 1 › A › A3')).toBeInTheDocument();
   });
 
   it('opens a shelf straight from its rack’s box', async () => {

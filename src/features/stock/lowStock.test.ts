@@ -23,6 +23,7 @@ function row(quantity: string, reorderLevel: string | null): StockBalance {
     reorder_level: reorderLevel,
     sku: 'BS-1',
     default_selling_price: '100.0000',
+    image_count: 0,
   };
 }
 

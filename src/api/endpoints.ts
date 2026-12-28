@@ -55,6 +55,8 @@ import type {
   PrintPayload,
   Product,
   ProductCreateRequest,
+  ProductImage,
+  ProductImageList,
   ProductSearchResult,
   ProductUpdateRequest,
   PurchaseList,
@@ -202,6 +204,41 @@ export const catalog = {
   },
   categories(): Promise<Named[]> {
     return data(api.get<Named[]>('/categories'));
+  },
+};
+
+// --- product images (ImageKit Free plan) --------------------------------------
+
+export const productImages = {
+  list(productId: string, signal?: AbortSignal): Promise<ProductImageList> {
+    return data(
+      api.get<ProductImageList>(`/products/${productId}/images`, {
+        ...(signal ? { signal } : {}),
+      }),
+    );
+  },
+  upload(
+    productId: string,
+    file: File,
+    onProgress?: (percent: number) => void,
+  ): Promise<ProductImage> {
+    const form = new FormData();
+    form.append('file', file);
+    onProgress?.(25);
+    return data(
+      api.post<ProductImage>(`/products/${productId}/images`, form, {
+        retry: 'never',
+        timeout: 'upload',
+      }),
+    ).then((created) => {
+      onProgress?.(100);
+      return created;
+    });
+  },
+  remove(productId: string, imageId: string): Promise<void> {
+    return data(
+      api.delete<void>(`/products/${productId}/images/${imageId}`, { retry: 'never' }),
+    );
   },
 };
 
@@ -538,7 +575,11 @@ export const sync = {
 
 export const inventory = {
   balances(
-    params: { low_stock_only?: boolean; limit?: number } = {},
+    params: {
+      low_stock_only?: boolean;
+      missing_mrp_only?: boolean;
+      limit?: number;
+    } = {},
   ): Promise<StockBalances> {
     return data(api.get<StockBalances>('/inventory/balances', { params }));
   },

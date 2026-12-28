@@ -45,6 +45,7 @@ import { EditFigure } from './EditFigure';
 import { isLow } from './lowStock';
 import { MovementReport } from './MovementReport';
 import { NewItemsView } from './NewItemsView';
+import { ProductImagesDialog } from './ProductImagesDialog';
 import { StockCountScreen } from './StockCountScreen';
 import { StockSheet } from './StockSheet';
 
@@ -125,6 +126,7 @@ export function StockScreen({
   businessDate,
   canEditItems,
   initialView = 'items',
+  online = true,
 }: StockScreenProps) {
   /**
    * Which question this screen is answering.
@@ -142,10 +144,12 @@ export function StockScreen({
   const [newItems, setNewItems] = useState<WaitingItem[] | null>(null);
   const [newItemsError, setNewItemsError] = useState<string | null>(null);
   const [lowOnly, setLowOnly] = useState(false);
+  const [mrpOnly, setMrpOnly] = useState(false);
   const [filter, setFilter] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<StockBalance | null>(null);
   const [adjusting, setAdjusting] = useState<StockBalance | null>(null);
+  const [imagesFor, setImagesFor] = useState<StockBalance | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
@@ -179,7 +183,10 @@ export function StockScreen({
       if (!quiet) setRows(null);
       setError(null);
       try {
-        const response = await inventory.balances({ low_stock_only: lowOnly });
+        const response = await inventory.balances({
+          low_stock_only: lowOnly,
+          ...(mrpOnly ? { missing_mrp_only: true } : {}),
+        });
         setRows(response.items);
       } catch (caught) {
         if (!quiet) setRows([]);
@@ -190,7 +197,7 @@ export function StockScreen({
         );
       }
     },
-    [lowOnly],
+    [lowOnly, mrpOnly],
   );
 
   useEffect(() => {
@@ -366,6 +373,59 @@ export function StockScreen({
       );
     } finally {
       setQuickAdjustingId(null);
+    }
+  }
+
+  const missingMrpCount = useMemo(
+    () =>
+      rows ? rows.filter((row) => row.mrp === null || row.mrp === undefined).length : 0,
+    [rows],
+  );
+
+  /** The pencil beside an MRP figure. Independent from selling price. */
+  async function saveMrp(row: StockBalance, typed: string): Promise<string | null> {
+    const trimmed = typed.trim();
+    if (trimmed === '') {
+      try {
+        const saved = await catalog.update(row.product_id, { mrp: null });
+        setRows(
+          (current) =>
+            current?.map((other) =>
+              other.product_id === row.product_id
+                ? { ...other, mrp: saved.mrp ?? null }
+                : other,
+            ) ?? current,
+        );
+        if (mrpOnly) void load(true);
+        showToast(STOCK.editMrpSaved(row.name, ''));
+        return null;
+      } catch (caught) {
+        return caught instanceof ApiError
+          ? describeError(caught.code).message
+          : ERRORS.unexpected;
+      }
+    }
+    const parsed = tryParseMoney(trimmed);
+    if (!parsed || parsed.lt(0) || parsed.decimalPlaces() > 2) return STOCK.editNeedMrp;
+    try {
+      const saved = await catalog.update(row.product_id, {
+        mrp: parsed.toString(),
+      });
+      setRows(
+        (current) =>
+          current?.map((other) =>
+            other.product_id === row.product_id
+              ? { ...other, mrp: saved.mrp ?? null }
+              : other,
+          ) ?? current,
+      );
+      if (mrpOnly) void load(true);
+      showToast(STOCK.editMrpSaved(row.name, formatQuantity(parsed)));
+      return null;
+    } catch (caught) {
+      return caught instanceof ApiError
+        ? describeError(caught.code).message
+        : ERRORS.unexpected;
     }
   }
 
@@ -550,6 +610,13 @@ export function StockScreen({
             >
               {STOCK.lowStockOnly}
             </Button>
+            <Button
+              variant={mrpOnly ? 'primary' : 'secondary'}
+              aria-pressed={mrpOnly}
+              onClick={() => setMrpOnly((value) => !value)}
+            >
+              {STOCK.mrpPendingFilter(missingMrpCount)}
+            </Button>
             {/* The day's report, alongside the per-product History the table already
                 offers — a second question about the same ledger, not a replacement for
                 the first. */}
@@ -586,6 +653,17 @@ export function StockScreen({
             onFinalized={() => void load()}
           />
 
+          {imagesFor ? (
+            <ProductImagesDialog
+              productId={imagesFor.product_id}
+              productName={imagesFor.name}
+              canEdit={canEditItems}
+              online={online}
+              onClose={() => setImagesFor(null)}
+              onChanged={() => void load(true)}
+            />
+          ) : null}
+
           {sheetOpen ? (
             <StockSheet
               onClose={() => setSheetOpen(false)}
@@ -620,9 +698,11 @@ export function StockScreen({
             // An empty list is never a blank screen: it says which of the two reasons it is.
             <Panel tone="info">
               {rows && rows.length === 0
-                ? lowOnly
-                  ? STOCK.emptyNoLowStock
-                  : STOCK.emptyNoStock
+                ? mrpOnly
+                  ? STOCK.mrpPendingEmpty
+                  : lowOnly
+                    ? STOCK.emptyNoLowStock
+                    : STOCK.emptyNoStock
                 : STOCK.emptyNoMatch}
             </Panel>
           ) : (
@@ -631,26 +711,35 @@ export function StockScreen({
                 <caption className="sr-only">{STOCK.tableCaption}</caption>
                 <thead className="bg-slate-100 text-sm text-slate-700">
                   <tr className="border-b border-slate-300 text-left">
-                    <th scope="col" className="px-3 py-2">
+                    <th scope="col" className="px-2 py-2">
                       {STOCK.colItem}
                     </th>
                     {/* Clears the pencil, so the heading sits over the figures. */}
                     <th
                       scope="col"
-                      className={`py-2 pl-3 text-right ${canEditItems ? 'pr-14' : 'pr-3'}`}
+                      className={`py-2 pl-2 text-right ${canEditItems ? 'pr-10' : 'pr-2'}`}
                     >
                       {STOCK.colPrice}
                     </th>
-                    <th scope="col" className="px-3 py-2 text-right">
+                    <th
+                      scope="col"
+                      className={`py-2 pl-2 text-right ${canEditItems ? 'pr-10' : 'pr-2'}`}
+                    >
+                      {STOCK.colMrp}
+                    </th>
+                    <th scope="col" className="px-2 py-2 text-right">
                       {STOCK.colMinQty}
                     </th>
-                    <th scope="col" className="px-3 py-2 text-center">
+                    <th scope="col" className="px-2 py-2 text-center">
                       {STOCK.colQuantity}
                     </th>
-                    <th scope="col" className="px-3 py-2 text-left">
+                    <th scope="col" className="px-2 py-2 text-left">
                       {STOCK.colLocation}
                     </th>
-                    <th scope="col" className="px-3 py-2 text-right">
+                    <th scope="col" className="px-2 py-2 text-left">
+                      {STOCK.colImages}
+                    </th>
+                    <th scope="col" className="px-2 py-2 text-right">
                       {COMMON.actions}
                     </th>
                   </tr>
@@ -664,12 +753,17 @@ export function StockScreen({
                     const price = row.default_selling_price
                       ? formatQuantity(parseMoney(row.default_selling_price))
                       : '';
+                    const mrp =
+                      row.mrp !== null && row.mrp !== undefined
+                        ? formatQuantity(parseMoney(row.mrp))
+                        : '';
+                    const imageCount = row.image_count ?? 0;
                     return (
                       <tr
                         key={row.product_id}
                         className="border-b border-slate-200 last:border-b-0 hover:bg-slate-50"
                       >
-                        <td className="px-3 py-1">
+                        <td className="px-2 py-1">
                           <span className="font-medium">{row.name}</span>
                           {isLow(row) ? (
                             // Words, not just a colour (NFR-FE-UX-007).
@@ -683,7 +777,7 @@ export function StockScreen({
                             </span>
                           ) : null}
                         </td>
-                        <td className="px-3 py-1 text-right tabular-nums">
+                        <td className="px-2 py-1 text-right tabular-nums">
                           {canEditItems ? (
                             <EditFigure
                               label={STOCK.editPrice(row.name)}
@@ -696,12 +790,41 @@ export function StockScreen({
                             price || '—'
                           )}
                         </td>
-                        <td className="px-3 py-1 text-right text-slate-600 tabular-nums">
+                        <td className="px-2 py-1 text-right tabular-nums">
+                          {canEditItems ? (
+                            <EditFigure
+                              label={STOCK.editMrp(row.name)}
+                              value={mrp}
+                              onSave={(typed) => saveMrp(row, typed)}
+                            >
+                              {mrp ? (
+                                <span data-testid="stock-mrp">{mrp}</span>
+                              ) : (
+                                <span
+                                  data-testid="stock-mrp-pending"
+                                  className="inline-block whitespace-nowrap rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-900"
+                                >
+                                  {STOCK.mrpPending}
+                                </span>
+                              )}
+                            </EditFigure>
+                          ) : mrp ? (
+                            <span data-testid="stock-mrp">{mrp}</span>
+                          ) : (
+                            <span
+                              data-testid="stock-mrp-pending"
+                              className="inline-block whitespace-nowrap rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-900"
+                            >
+                              {STOCK.mrpPending}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-2 py-1 text-right text-slate-600 tabular-nums">
                           {reorder === null
                             ? STOCK.noReorderLevel
                             : formatQuantity(reorder)}
                         </td>
-                        <td className="px-3 py-1 text-center font-medium tabular-nums">
+                        <td className="px-2 py-1 text-center font-medium tabular-nums">
                           {canAdjust ? (
                             <EditFigure
                               label={STOCK.editQuantity(row.name)}
@@ -736,7 +859,7 @@ export function StockScreen({
                             formatQuantity(quantity)
                           )}
                         </td>
-                        <td className="px-3 py-1 text-left">
+                        <td className="px-2 py-1 text-left">
                           {(() => {
                             const placements = productLocations[row.product_id];
                             const primary = placements?.[0];
@@ -775,7 +898,34 @@ export function StockScreen({
                             return null;
                           })()}
                         </td>
-                        <td className="px-3 py-1">
+                        <td className="px-2 py-1 text-left">
+                          {imageCount === 0 && !canEditItems ? (
+                            <span className="text-xs text-slate-500">—</span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setImagesFor(row)}
+                              aria-label={
+                                imageCount > 0
+                                  ? `${canEditItems ? 'Manage' : 'View'} images for ${row.name} (${imageCount})`
+                                  : `Add images for ${row.name}`
+                              }
+                              className="inline-flex min-h-9 items-center gap-1.5 whitespace-nowrap rounded border border-slate-300 bg-white px-2 py-0.5 text-xs font-medium text-[#232852] hover:bg-slate-50"
+                            >
+                              {imageCount > 0 && row.primary_image_url ? (
+                                <img
+                                  src={row.primary_image_url}
+                                  alt=""
+                                  className="h-5 w-5 rounded object-cover"
+                                />
+                              ) : null}
+                              <span>
+                                {imageCount > 0 ? `${imageCount} img` : 'Add images'}
+                              </span>
+                            </button>
+                          )}
+                        </td>
+                        <td className="px-2 py-1">
                           <div className="flex justify-end gap-1">
                             <Button
                               variant="quiet"

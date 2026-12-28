@@ -52,6 +52,8 @@ import { COMMON, ERRORS, LOCATIONS } from '@/lib/strings';
 import { ShelfButton } from './ShelfButton';
 import { ShelfPanel } from './ShelfPanel';
 import { buildTree, type GodamNode, type RackNode, type ShelfNode } from './tree';
+import { formatLocationCode, formatShelfLabel, isDefaultRackName } from './locationCode';
+import { ProductImagesDialog } from '../ProductImagesDialog';
 
 /** Which place a naming dialog is editing, and which field of it. */
 interface Editing {
@@ -94,6 +96,7 @@ export function LocationsView({ canEdit, online }: LocationsViewProps) {
     product: PlacedProduct;
     fromShelfId: string;
   } | null>(null);
+  const [imagesFor, setImagesFor] = useState<PlacedProduct | null>(null);
   const [shelfVersion, setShelfVersion] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -235,6 +238,7 @@ export function LocationsView({ canEdit, online }: LocationsViewProps) {
         />
       ) : (
         <ShelfStack
+          godamSeq={godam.location.sequence_no}
           rack={rack}
           openShelfId={shelf?.location.id ?? null}
           onOpen={(id) => setAt({ ...at, shelfId: id })}
@@ -247,8 +251,20 @@ export function LocationsView({ canEdit, online }: LocationsViewProps) {
         <ShelfPanel
           key={`${shelf.location.id}-${shelfVersion}`}
           shelf={shelf.location}
+          shelfLabel={formatShelfLabel(
+            rack.location.name,
+            rack.location.sequence_no,
+            shelf.location.name,
+            shelf.location.sequence_no,
+          )}
           rackName={rack.location.name}
           godamName={godam.location.name}
+          shelfCode={formatLocationCode(
+            godam.location.sequence_no,
+            rack.location.name,
+            rack.location.sequence_no,
+            shelf.location.sequence_no,
+          )}
           canEdit={canEdit}
           online={online}
           onMove={
@@ -262,7 +278,23 @@ export function LocationsView({ canEdit, online }: LocationsViewProps) {
 
       <AwaitingSection items={awaiting} canEdit={canEdit} onGiveAddress={setAddressing} />
 
-      <UnplacedSection items={unplaced} canEdit={canEdit} onGiveAddress={setAddressing} />
+      <UnplacedSection
+        items={unplaced}
+        canEdit={canEdit}
+        onGiveAddress={setAddressing}
+        onOpenImages={setImagesFor}
+      />
+
+      {imagesFor ? (
+        <ProductImagesDialog
+          productId={imagesFor.product_id}
+          productName={imagesFor.name}
+          canEdit={canEdit}
+          online={online}
+          onClose={() => setImagesFor(null)}
+          onChanged={() => void load()}
+        />
+      ) : null}
 
       {editing ? (
         <EditDialog
@@ -418,7 +450,16 @@ function Breadcrumb({
     });
   }
   if (godam && rack && shelf) {
-    crumbs.push({ key: shelf.location.id, label: shelf.location.name, to: null });
+    crumbs.push({
+      key: shelf.location.id,
+      label: formatShelfLabel(
+        rack.location.name,
+        rack.location.sequence_no,
+        shelf.location.name,
+        shelf.location.sequence_no,
+      ),
+      to: null,
+    });
   }
 
   return (
@@ -556,9 +597,9 @@ const RACK_BOX_SHELVES = 8;
  * be read by pointing at it, without opening anything. Clicking a row opens that shelf;
  * clicking anywhere else on the box opens the rack.
  *
- * The `R1` marker is the rack's number, which is what its shelves are numbered from. It
- * stays when the rack is renamed — without it, `R1S1` inside a box called `Fast movers`
- * would come from nowhere.
+ * Default racks keep their `R1` badge beside `Rack 1`. Once renamed, the custom rack
+ * name replaces the `R1` badge in place so the old internal sequence label is never
+ * shown separately alongside the custom name.
  */
 function RackBoxes({
   godam,
@@ -600,6 +641,10 @@ function RackBoxes({
         >
           {godam.racks.map((node) => {
             const hidden = node.shelves.length - RACK_BOX_SHELVES;
+            const isDefaultName = isDefaultRackName(
+              node.location.name,
+              node.location.sequence_no,
+            );
             return (
               // Same stretched-target pattern as the godam cards — see `GodamFolders`.
               // The shelves and the edit controls sit above the overlay.
@@ -613,13 +658,22 @@ function RackBoxes({
                   className="flex items-center gap-3 px-4 pt-4 pb-3 text-left after:absolute after:inset-0 after:content-['']"
                 >
                   <span className="sr-only">{LOCATIONS.openPrefix}</span>{' '}
-                  <span className="shrink-0 rounded bg-slate-100 px-2 py-1 text-sm font-semibold text-[#232852]">
-                    {LOCATIONS.rackCode(node.location.sequence_no)}
+                  <span
+                    data-testid="rack-card-id"
+                    className="max-w-[65%] shrink-0 truncate rounded bg-slate-100 px-2 py-1 text-sm font-semibold text-[#232852]"
+                  >
+                    {isDefaultName
+                      ? LOCATIONS.rackCode(node.location.sequence_no)
+                      : node.location.name}
                   </span>{' '}
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-base font-semibold text-[#232852]">
-                      {node.location.name}
-                    </span>{' '}
+                    {isDefaultName ? (
+                      <>
+                        <span className="block truncate text-base font-semibold text-[#232852]">
+                          {node.location.name}
+                        </span>{' '}
+                      </>
+                    ) : null}
                     <span className="block text-xs text-slate-600">
                       {LOCATIONS.shelfCount(node.shelves.length)} ·{' '}
                       {LOCATIONS.itemCount(node.location.item_count)}
@@ -645,22 +699,33 @@ function RackBoxes({
                     aria-label={LOCATIONS.shelvesOn(node.location.name)}
                     className="relative z-10 mx-4 mb-3 flex flex-col gap-1"
                   >
-                    {node.shelves.slice(0, RACK_BOX_SHELVES).map((shelf) => (
-                      <li key={shelf.location.id}>
-                        <ShelfButton
-                          shelf={shelf.location}
-                          onOpen={() => onOpenShelf(node.location.id, shelf.location.id)}
-                          className="flex min-h-10 w-full items-center justify-between gap-3 rounded border border-slate-300 bg-slate-50 px-3 text-left transition-colors hover:border-[#232852] hover:bg-white"
-                        >
-                          <span className="truncate text-sm font-medium text-[#232852]">
-                            {shelf.location.name}
-                          </span>
-                          <span className="shrink-0 text-xs text-slate-600">
-                            {LOCATIONS.itemCount(shelf.location.item_count)}
-                          </span>
-                        </ShelfButton>
-                      </li>
-                    ))}
+                    {node.shelves.slice(0, RACK_BOX_SHELVES).map((shelf) => {
+                      const shelfLabel = formatShelfLabel(
+                        node.location.name,
+                        node.location.sequence_no,
+                        shelf.location.name,
+                        shelf.location.sequence_no,
+                      );
+                      return (
+                        <li key={shelf.location.id}>
+                          <ShelfButton
+                            shelf={shelf.location}
+                            displayName={shelfLabel}
+                            onOpen={() =>
+                              onOpenShelf(node.location.id, shelf.location.id)
+                            }
+                            className="flex min-h-10 w-full items-center justify-between gap-3 rounded border border-slate-300 bg-slate-50 px-3 text-left transition-colors hover:border-[#232852] hover:bg-white"
+                          >
+                            <span className="truncate text-sm font-medium text-[#232852]">
+                              {shelfLabel}
+                            </span>
+                            <span className="shrink-0 text-xs text-slate-600">
+                              {LOCATIONS.itemCount(shelf.location.item_count)}
+                            </span>
+                          </ShelfButton>
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
                 {hidden > 0 ? (
@@ -699,6 +764,7 @@ function RackBoxes({
  * be opened before it can be renamed.
  */
 function ShelfStack({
+  godamSeq,
   rack,
   openShelfId,
   onOpen,
@@ -708,6 +774,7 @@ function ShelfStack({
   onEdit,
   onRemove,
 }: {
+  godamSeq: number;
   rack: RackNode;
   openShelfId: string | null;
   onOpen: (id: string) => void;
@@ -746,6 +813,12 @@ function ShelfStack({
         >
           {rack.shelves.map(({ location }) => {
             const isOpen = location.id === openShelfId;
+            const shelfLabel = formatShelfLabel(
+              rack.location.name,
+              rack.location.sequence_no,
+              location.name,
+              location.sequence_no,
+            );
             return (
               <li
                 key={location.id}
@@ -755,6 +828,7 @@ function ShelfStack({
               >
                 <ShelfButton
                   shelf={location}
+                  displayName={shelfLabel}
                   // Pressed state in markup, not only in the border colour: status is
                   // never carried by colour alone (`CLAUDE.md §10`).
                   aria-pressed={isOpen}
@@ -763,7 +837,7 @@ function ShelfStack({
                 >
                   <span className="flex w-full items-baseline gap-3">
                     <span className="truncate text-base font-semibold text-[#232852]">
-                      {location.name}
+                      {shelfLabel}
                     </span>
                     <span className="shrink-0 text-xs text-slate-600">
                       {LOCATIONS.itemCount(location.item_count)}
@@ -775,6 +849,17 @@ function ShelfStack({
                     </span>
                   ) : null}
                 </ShelfButton>
+                <span
+                  data-testid="shelf-stack-code"
+                  className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs font-medium text-slate-700"
+                >
+                  {formatLocationCode(
+                    godamSeq,
+                    rack.location.name,
+                    rack.location.sequence_no,
+                    location.sequence_no,
+                  )}
+                </span>
                 {canEdit ? (
                   <PlaceActions
                     location={location}
@@ -1002,7 +1087,12 @@ function AddressDialog({
                 <option value="">—</option>
                 {(rack?.shelves ?? []).map((node) => (
                   <option key={node.location.id} value={node.location.id}>
-                    {node.location.name}
+                    {formatShelfLabel(
+                      rack!.location.name,
+                      rack!.location.sequence_no,
+                      node.location.name,
+                      node.location.sequence_no,
+                    )}
                   </option>
                 ))}
               </select>
@@ -1086,10 +1176,12 @@ function UnplacedSection({
   items,
   canEdit,
   onGiveAddress,
+  onOpenImages,
 }: {
   items: PlacedProduct[] | null;
   canEdit: boolean;
   onGiveAddress: (product: PlacedProduct) => void;
+  onOpenImages: (product: PlacedProduct) => void;
 }) {
   if (items === null) return null;
   return (
@@ -1116,7 +1208,41 @@ function UnplacedSection({
                   <span className="text-xs text-slate-600">
                     {formatQuantity(parseMoney(item.stock_quantity))}
                   </span>
+                  {item.mrp !== null && item.mrp !== undefined ? (
+                    <span className="ml-1.5 text-xs text-slate-600">
+                      MRP {formatQuantity(parseMoney(item.mrp))}
+                    </span>
+                  ) : (
+                    <span className="ml-1.5 rounded bg-amber-100 px-1 py-0.5 text-[11px] font-medium text-amber-900">
+                      MRP pending
+                    </span>
+                  )}
                 </span>
+                {(item.image_count ?? 0) === 0 && !canEdit ? null : (
+                  <button
+                    type="button"
+                    onClick={() => onOpenImages(item)}
+                    aria-label={
+                      (item.image_count ?? 0) > 0
+                        ? `${canEdit ? 'Manage' : 'View'} images for ${item.name} (${item.image_count})`
+                        : `Add images for ${item.name}`
+                    }
+                    className="inline-flex min-h-8 items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-xs text-[#232852] hover:bg-slate-50"
+                  >
+                    {(item.image_count ?? 0) > 0 && item.primary_image_url ? (
+                      <img
+                        src={item.primary_image_url}
+                        alt=""
+                        className="h-4 w-4 rounded object-cover"
+                      />
+                    ) : null}
+                    <span>
+                      {(item.image_count ?? 0) > 0
+                        ? `${item.image_count} img`
+                        : 'Add images'}
+                    </span>
+                  </button>
+                )}
                 {canEdit ? (
                   <Button
                     variant="secondary"

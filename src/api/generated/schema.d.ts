@@ -600,6 +600,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/products/{product_id}/images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Product Images */
+        get: operations["list_product_images_api_v1_products__product_id__images_get"];
+        put?: never;
+        /** Upload Product Image */
+        post: operations["upload_product_image_api_v1_products__product_id__images_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/products/{product_id}/images/upload-auth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Product Image Upload Auth */
+        get: operations["get_product_image_upload_auth_api_v1_products__product_id__images_upload_auth_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/products/{product_id}/images/{image_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Product Image */
+        delete: operations["delete_product_image_api_v1_products__product_id__images__image_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/inventory/balances": {
         parameters: {
             query?: never;
@@ -2893,6 +2945,11 @@ export interface components {
             /** Duplicate Reason */
             duplicate_reason?: string | null;
         };
+        /** Body_upload_product_image_api_v1_products__product_id__images_post */
+        Body_upload_product_image_api_v1_products__product_id__images_post: {
+            /** File */
+            file: string;
+        };
         /**
          * BootstrapBusinessOut
          * @description The shop's heading as configured. Every field may be empty, and an empty field is
@@ -4487,6 +4544,15 @@ export interface components {
             reorder_level?: string | null;
             /** Placement Count */
             placement_count: number;
+            /** Mrp */
+            mrp?: string | null;
+            /**
+             * Image Count
+             * @default 0
+             */
+            image_count: number;
+            /** Primary Image Url */
+            primary_image_url?: string | null;
         };
         /** PlacementPathListOut */
         PlacementPathListOut: {
@@ -4523,6 +4589,11 @@ export interface components {
             godam_id: string;
             /** Godam Name */
             godam_name: string;
+            /**
+             * Code
+             * @default
+             */
+            code: string;
         };
         /** PlacementRequest */
         PlacementRequest: {
@@ -4663,6 +4734,8 @@ export interface components {
             unit_code: string;
             /** Default Selling Price */
             default_selling_price: string;
+            /** Mrp */
+            mrp?: string | null;
             /** Sku */
             sku?: string | null;
             /** Barcode */
@@ -4679,6 +4752,72 @@ export interface components {
             hsn_code?: string | null;
             /** Id */
             id?: string | null;
+        };
+        /** ProductImageListOut */
+        ProductImageListOut: {
+            /** Items */
+            items: components["schemas"]["ProductImageOut"][];
+            /** Configured */
+            configured: boolean;
+            /** Max Bytes */
+            max_bytes: number;
+            /** Allowed Mime Types */
+            allowed_mime_types: string[];
+        };
+        /** ProductImageOut */
+        ProductImageOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Provider */
+            provider: string;
+            /** Url */
+            url: string;
+            /** Thumbnail Url */
+            thumbnail_url?: string | null;
+            /** Format */
+            format?: string | null;
+            /** Mime Type */
+            mime_type: string;
+            /** Width */
+            width?: number | null;
+            /** Height */
+            height?: number | null;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Display Order */
+            display_order: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** ProductImageUploadAuthOut */
+        ProductImageUploadAuthOut: {
+            /** Public Key */
+            public_key: string;
+            /** Upload Url */
+            upload_url: string;
+            /** Token */
+            token: string;
+            /** Expire */
+            expire: number;
+            /** Signature */
+            signature: string;
+            /** Folder */
+            folder: string;
+            /** Max Bytes */
+            max_bytes: number;
+            /** Allowed Mime Types */
+            allowed_mime_types: string[];
         };
         /**
          * ProductLocationCodeOut
@@ -4750,6 +4889,8 @@ export interface components {
             unit: components["schemas"]["UnitOut"];
             /** Default Selling Price */
             default_selling_price: string;
+            /** Mrp */
+            mrp?: string | null;
             stock: components["schemas"]["StockOut"] | null;
             /** Is Active */
             is_active: boolean;
@@ -4777,6 +4918,8 @@ export interface components {
             barcode?: string | null;
             /** Default Selling Price */
             default_selling_price?: string | null;
+            /** Mrp */
+            mrp?: string | null;
             /** Cost Price */
             cost_price?: string | null;
             /** Reorder Level */
@@ -5122,11 +5265,25 @@ export interface components {
             sku?: string | null;
             /** Default Selling Price */
             default_selling_price?: string | null;
+            /** Mrp */
+            mrp?: string | null;
+            /**
+             * Image Count
+             * @default 0
+             */
+            image_count: number;
+            /** Primary Image Url */
+            primary_image_url?: string | null;
         };
         /** StockBalancesOut */
         StockBalancesOut: {
             /** Items */
             items: components["schemas"]["StockBalanceOut"][];
+            /**
+             * Missing Mrp Count
+             * @default 0
+             */
+            missing_mrp_count: number;
             /**
              * As Of
              * Format: date-time
@@ -5295,6 +5452,8 @@ export interface components {
             min_qty: number | string;
             /** Stock Qty */
             stock_qty: number | string;
+            /** Mrp */
+            mrp?: number | string | null;
         };
         /** StockMovementOut */
         StockMovementOut: {
@@ -6704,10 +6863,154 @@ export interface operations {
             };
         };
     };
+    list_product_images_api_v1_products__product_id__images_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-device-id"?: string | null;
+                "x-counter-id"?: string | null;
+            };
+            path: {
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductImageListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_product_image_api_v1_products__product_id__images_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-device-id"?: string | null;
+                "x-counter-id"?: string | null;
+            };
+            path: {
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_product_image_api_v1_products__product_id__images_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductImageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_product_image_upload_auth_api_v1_products__product_id__images_upload_auth_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-device-id"?: string | null;
+                "x-counter-id"?: string | null;
+            };
+            path: {
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductImageUploadAuthOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_product_image_api_v1_products__product_id__images__image_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-device-id"?: string | null;
+                "x-counter-id"?: string | null;
+            };
+            path: {
+                product_id: string;
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_balances_api_v1_inventory_balances_get: {
         parameters: {
             query?: {
                 low_stock_only?: boolean;
+                missing_mrp_only?: boolean;
                 limit?: number;
             };
             header?: {

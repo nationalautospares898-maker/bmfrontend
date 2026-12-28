@@ -252,6 +252,14 @@ export async function stubApi(
   await page.route(`${API}/locations/for-products**`, (route) =>
     json(route, { items: [] }),
   );
+  await page.route(`${API}/products/*/images`, (route) =>
+    json(route, {
+      items: [],
+      configured: false,
+      max_bytes: 5 * 1024 * 1024,
+      allowed_mime_types: ['image/jpeg', 'image/png', 'image/webp'],
+    }),
+  );
   await page.route(`${API}/inventory/new-items`, (route) =>
     json(route, {
       items: [
