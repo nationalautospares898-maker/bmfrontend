@@ -369,6 +369,8 @@ export interface CreditBillsProps {
   canRecordPayment?: boolean | undefined;
   /** `billing.sale.edit`. Gates the Edit Bill action inside the customer folder. */
   canEdit?: boolean | undefined;
+  /** `billing.sale.cancel`. Gates the Delete Bill action inside the customer folder. */
+  canCancel?: boolean | undefined;
   /**
    * NAS-NEW-02: Edit Bill opens the real billing grid (`EditCreditBillGrid`), not a
    * popup — which needs the same permission inputs the grid needs when billing a new
@@ -385,6 +387,7 @@ export function CreditBills({
   policy,
   canRecordPayment = false,
   canEdit = false,
+  canCancel = false,
   online = true,
   canOverridePrice = false,
   canOverrideOversell = false,
@@ -431,6 +434,12 @@ export function CreditBills({
   );
   /** The bill open in the in-place editor, reached from inside the folder (F10). */
   const [editing, setEditing] = useState<InvoiceSummary | null>(null);
+  /** The credit bill whose cancellation dialog is open. */
+  const [cancelling, setCancelling] = useState<{
+    invoice: InvoiceSummary;
+    customerId: string;
+    customerName: string;
+  } | null>(null);
   /** Bumped after a payment, so the row, the folder totals and the history all refetch. */
   const [paymentsToken, setPaymentsToken] = useState(0);
   /** The bill being reprinted, and its payload. */
@@ -815,6 +824,20 @@ export function CreditBills({
                                       {EDIT_BILL.action}
                                     </Button>
                                   ) : null}
+                                  {canCancel && invoice.status !== 'cancelled' ? (
+                                    <Button
+                                      variant="danger"
+                                      onClick={() =>
+                                        setCancelling({
+                                          invoice,
+                                          customerId: entry.customer.id,
+                                          customerName: entry.customer.name,
+                                        })
+                                      }
+                                    >
+                                      {AMEND.action}
+                                    </Button>
+                                  ) : null}
                                   <Button
                                     variant="quiet"
                                     onClick={() => void reprint(invoice.id)}
@@ -871,6 +894,21 @@ export function CreditBills({
           </li>
         ))}
       </ul>
+
+      {cancelling ? (
+        <AmendBill
+          summary={cancelling.invoice}
+          customerName={cancelling.customerName}
+          onClose={() => setCancelling(null)}
+          onCancelled={() => {
+            openInvoiceRef.current = null;
+            setOpenInvoice(null);
+            setPanel(null);
+            setPaymentsToken((token) => token + 1);
+            void refreshCustomerInvoices(cancelling.customerId);
+          }}
+        />
+      ) : null}
 
       {/* The same print root Daily Bills uses, so one bill has one printed form
           wherever it is reached from. A reprint creates nothing (FR-PRINT-004). */}

@@ -30,7 +30,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { credit, customers as customersApi } from '@/api/endpoints';
 import { ApiError, describeError } from '@/api/errors';
-import type { DirectoryCustomer, PaymentHistoryEntry } from '@/api/types';
+import type {
+  CustomerDeleteStatus,
+  DirectoryCustomer,
+  PaymentHistoryEntry,
+} from '@/api/types';
 import { Busy, Button, Dialog, Field, Panel } from '@/components/primitives';
 import { uuidv7 } from '@/lib/ids';
 import { formatForScreen, tryParseMoney, ZERO } from '@/lib/money';
@@ -118,6 +122,8 @@ export function CustomersScreen({
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<CustomerRow | 'new' | null>(null);
   const [viewing, setViewing] = useState<CustomerRow | null>(null);
+  const [deleting, setDeleting] = useState<CustomerRow | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
 
   // Discards a response a newer request has superseded. Typing in the search box fires
@@ -285,6 +291,7 @@ export function CustomersScreen({
       <Panel tone="info">{CUSTOMERS.balanceExplainer}</Panel>
 
       {error ? <Panel tone="danger">{error}</Panel> : null}
+      {notice ? <Panel tone="success">{notice}</Panel> : null}
 
       {/* Only when there is a dash to explain. A figure the screen could not read has
           to say so out loud; the defect this replaces printed `0.00` instead, and
@@ -347,9 +354,21 @@ export function CustomersScreen({
                         anything. A row button labelled Save also collided with the
                         form's own Save, which is how the ambiguity surfaced. */}
                     {canEdit ? (
-                      <Button variant="quiet" onClick={() => setEditing(row)}>
-                        {CUSTOMERS.edit}
-                      </Button>
+                      <>
+                        <Button variant="quiet" onClick={() => setEditing(row)}>
+                          {CUSTOMERS.edit}
+                        </Button>
+                        <Button
+                          variant="danger"
+                          aria-label={CUSTOMERS.deleteLabel(row.customer.name)}
+                          onClick={() => {
+                            setNotice(null);
+                            setDeleting(row);
+                          }}
+                        >
+                          {CUSTOMERS.delete}
+                        </Button>
+                      </>
                     ) : null}
                   </div>
                 </td>
@@ -402,7 +421,148 @@ export function CustomersScreen({
           }}
         />
       ) : null}
+
+      {deleting ? (
+        <CustomerDeleteDialog
+          row={deleting}
+          onClose={() => setDeleting(null)}
+          onDone={(message) => {
+            setDeleting(null);
+            setNotice(message);
+            void load();
+          }}
+        />
+      ) : null}
     </section>
+  );
+}
+
+// --- delete or archive --------------------------------------------------------
+
+function CustomerDeleteDialog({
+  row,
+  onClose,
+  onDone,
+}: {
+  row: CustomerRow;
+  onClose: () => void;
+  onDone: (message: string) => void;
+}) {
+  const [status, setStatus] = useState<CustomerDeleteStatus | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let dropped = false;
+    void (async () => {
+      try {
+        const result = await customersApi.deleteStatus(row.customer.id);
+        if (!dropped) setStatus(result);
+      } catch (caught) {
+        if (!dropped) {
+          setError(
+            caught instanceof ApiError
+              ? describeError(caught.code).message
+              : ERRORS.unexpected,
+          );
+        }
+      } finally {
+        if (!dropped) setLoading(false);
+      }
+    })();
+    return () => {
+      dropped = true;
+    };
+  }, [row.customer.id]);
+
+  async function confirmDelete(): Promise<void> {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await customersApi.remove(row.customer.id);
+      onDone(CUSTOMERS.deletedSuccess(row.customer.name));
+    } catch (caught) {
+      setError(
+        caught instanceof ApiError
+          ? describeError(caught.code).message
+          : ERRORS.unexpected,
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmArchive(): Promise<void> {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await customersApi.deactivate(row.customer.id);
+      onDone(CUSTOMERS.archivedSuccess(row.customer.name));
+    } catch (caught) {
+      setError(
+        caught instanceof ApiError
+          ? describeError(caught.code).message
+          : ERRORS.unexpected,
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const outstanding = status ? (tryParseMoney(status.outstanding) ?? ZERO) : ZERO;
+
+  return (
+    <Dialog
+      open
+      title={CUSTOMERS.deleteTitle(row.customer.name)}
+      {...(busy ? {} : { onDismiss: onClose })}
+      actions={
+        <>
+          <Button disabled={busy} onClick={onClose}>
+            {COMMON.cancel}
+          </Button>
+          {status?.can_delete ? (
+            <Button variant="danger" busy={busy} onClick={() => void confirmDelete()}>
+              {CUSTOMERS.deleteConfirmPermanent}
+            </Button>
+          ) : status ? (
+            <Button variant="danger" busy={busy} onClick={() => void confirmArchive()}>
+              {CUSTOMERS.archiveCustomer}
+            </Button>
+          ) : null}
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3 text-sm">
+        {loading ? <Busy label={COMMON.loading} /> : null}
+        {error ? <Panel tone="danger">{error}</Panel> : null}
+        {status?.can_delete ? (
+          <Panel tone="danger">{CUSTOMERS.deleteAllowedBody}</Panel>
+        ) : status ? (
+          <Panel tone="warning" title={CUSTOMERS.deleteBlockedTitle}>
+            <div className="flex flex-col gap-2">
+              <p>{CUSTOMERS.deleteBlockedBody}</p>
+              <p className="text-xs">
+                {CUSTOMERS.deleteCounts(
+                  status.invoice_count,
+                  status.payment_count,
+                  status.credit_note_count,
+                  status.draft_count,
+                )}
+              </p>
+              {outstanding.greaterThan(0) ? (
+                <p className="font-medium">
+                  {CUSTOMERS.deleteOutstandingWarning(formatForScreen(outstanding))}
+                </p>
+              ) : null}
+            </div>
+          </Panel>
+        ) : null}
+      </div>
+    </Dialog>
   );
 }
 

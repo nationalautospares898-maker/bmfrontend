@@ -23,11 +23,13 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { catalog, locations } from '@/api/endpoints';
+import { catalog, locations, productImages } from '@/api/endpoints';
 import { ApiError, describeError } from '@/api/errors';
 import type { PlacedProduct, StorageLocation } from '@/api/types';
 import { Busy, Button, Dialog, Field, Panel } from '@/components/primitives';
+import * as catalogCache from '@/db/catalogCache';
 import { ProductSearch, type SearchHit } from '@/features/billing/ProductSearch';
+import { uuidv7 } from '@/lib/ids';
 import { formatQuantity, parseMoney, tryParseMoney } from '@/lib/money';
 import { normalizeName, normalizeSku } from '@/lib/normalize';
 import { COMMON, ERRORS, LOCATIONS, STOCK } from '@/lib/strings';
@@ -47,6 +49,8 @@ export interface ShelfPanelProps {
   shelfCode?: string;
   /** `catalog.write` — without it the panel is read-only. */
   canEdit: boolean;
+  /** `catalog.write` and `inventory.adjust` — lets the shelf dialog create a brand-new item. */
+  canCreateItem?: boolean;
   online: boolean;
   /** Re-reads the tree, whose counts change when an item is placed or removed. */
   onChanged: () => void;
@@ -61,6 +65,7 @@ export function ShelfPanel({
   godamName,
   shelfCode,
   canEdit,
+  canCreateItem = false,
   online,
   onChanged,
   onMove,
@@ -69,6 +74,7 @@ export function ShelfPanel({
   const [filter, setFilter] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [creatingFromSearch, setCreatingFromSearch] = useState<string | null>(null);
   const [removing, setRemoving] = useState<PlacedProduct | null>(null);
   const [imagesFor, setImagesFor] = useState<PlacedProduct | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -391,14 +397,82 @@ export function ShelfPanel({
       {adding ? (
         <Dialog
           open
-          title={LOCATIONS.addItemTitle}
-          onDismiss={() => setAdding(false)}
-          actions={<Button onClick={() => setAdding(false)}>{COMMON.cancel}</Button>}
+          title={
+            creatingFromSearch !== null
+              ? LOCATIONS.createItemTitle
+              : LOCATIONS.addItemTitle
+          }
+          onDismiss={() => {
+            setAdding(false);
+            setCreatingFromSearch(null);
+          }}
+          actions={
+            creatingFromSearch !== null ? null : (
+              <Button
+                onClick={() => {
+                  setAdding(false);
+                  setCreatingFromSearch(null);
+                }}
+              >
+                {COMMON.cancel}
+              </Button>
+            )
+          }
         >
-          <div className="flex flex-col gap-2">
-            <p className="text-sm text-slate-700">{LOCATIONS.addItemHint}</p>
-            <ProductSearch online={online} onPick={(hit) => void place(hit)} />
-          </div>
+          {creatingFromSearch !== null ? (
+            <CreateShelfItemForm
+              shelfId={shelf.id}
+              shelfLabel={shelfLabel ?? shelf.name}
+              initialName={creatingFromSearch}
+              online={online}
+              onBack={() => setCreatingFromSearch(null)}
+              onCancel={() => {
+                setAdding(false);
+                setCreatingFromSearch(null);
+              }}
+              onCreated={async (createdName, quantity, failedImages) => {
+                setAdding(false);
+                setCreatingFromSearch(null);
+                setNotice(
+                  failedImages > 0
+                    ? LOCATIONS.createItemImageUploadWarning(createdName, failedImages)
+                    : LOCATIONS.createItemSuccess(
+                        createdName,
+                        formatQuantity(parseMoney(quantity)),
+                        shelfLabel ?? shelf.name,
+                      ),
+                );
+                if (online) {
+                  void catalogCache.refresh().catch(() => {
+                    // Best-effort offline cache update.
+                  });
+                }
+                await load();
+                onChanged();
+              }}
+            />
+          ) : (
+            <div className="flex flex-col gap-2">
+              <p className="text-sm text-slate-700">{LOCATIONS.addItemHint}</p>
+              <ProductSearch
+                online={online}
+                onPick={(hit) => void place(hit)}
+                footer={({ query }) =>
+                  canCreateItem && query.length > 0 ? (
+                    <div className="mt-1 border-t border-slate-200 pt-2">
+                      <Button
+                        variant="secondary"
+                        disabled={!online}
+                        onClick={() => setCreatingFromSearch(query)}
+                      >
+                        {LOCATIONS.notFoundAddNew}
+                      </Button>
+                    </div>
+                  ) : null
+                }
+              />
+            </div>
+          )}
         </Dialog>
       ) : null}
 
@@ -433,5 +507,317 @@ export function ShelfPanel({
         />
       ) : null}
     </section>
+  );
+}
+
+// --- create brand-new product directly from a shelf ---------------------------
+
+const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+function parseWholeNonNegative(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (trimmed === '' || !/^\d+$/.test(trimmed)) return null;
+  const parsed = tryParseMoney(trimmed);
+  if (!parsed || parsed.lt(0) || !parsed.isInteger()) return null;
+  return parsed.toFixed(0);
+}
+
+function CreateShelfItemForm({
+  shelfId,
+  shelfLabel,
+  initialName,
+  online,
+  onBack,
+  onCancel,
+  onCreated,
+}: {
+  shelfId: string;
+  shelfLabel: string;
+  initialName: string;
+  online: boolean;
+  onBack: () => void;
+  onCancel: () => void;
+  onCreated: (name: string, quantity: string, failedImages: number) => Promise<void>;
+}) {
+  const [name, setName] = useState(initialName);
+  const [price, setPrice] = useState('');
+  const [mrp, setMrp] = useState('');
+  const [initialQty, setInitialQty] = useState('');
+  const [minQty, setMinQty] = useState('');
+  const [unitCode, setUnitCode] = useState('PCS');
+  const [units, setUnits] = useState<
+    Array<{ code: string; name: string; allows_fraction: boolean }>
+  >([{ code: 'PCS', name: 'Pieces', allows_fraction: false }]);
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [attemptKey, setAttemptKey] = useState(() => uuidv7());
+
+  useEffect(() => {
+    if (!online) return;
+    let dropped = false;
+    void (async () => {
+      try {
+        const list = await catalog.units();
+        if (dropped || list.length === 0) return;
+        setUnits(list);
+        const pcs = list.find((u) => u.code.toUpperCase() === 'PCS');
+        setUnitCode(pcs ? pcs.code : list[0]!.code);
+      } catch {
+        // Keep the safe PCS fallback; the server validates/ensures defaults on submit.
+      }
+    })();
+    return () => {
+      dropped = true;
+    };
+  }, [online]);
+
+  function rotateKey(): void {
+    setAttemptKey(uuidv7());
+    setError(null);
+  }
+
+  function handleSelectImages(fileList: FileList | null): void {
+    if (!fileList || fileList.length === 0) return;
+    setError(null);
+    const incoming = Array.from(fileList);
+    for (const file of incoming) {
+      if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+        setError('Only JPEG, PNG and WebP images are supported.');
+        return;
+      }
+      if (file.size === 0 || file.size > MAX_IMAGE_BYTES) {
+        setError('Each image must be non-empty and 5 MB or smaller.');
+        return;
+      }
+    }
+    setSelectedFiles((prev) => [...prev, ...incoming]);
+  }
+
+  async function submit(): Promise<void> {
+    if (busy) return;
+    const cleanName = name.trim();
+    if (!cleanName) {
+      setError(LOCATIONS.createItemNeedName);
+      return;
+    }
+    const parsedPrice = tryParseMoney(price);
+    if (!parsedPrice || !parsedPrice.gt(0) || parsedPrice.decimalPlaces() > 2) {
+      setError(LOCATIONS.createItemNeedPrice);
+      return;
+    }
+    const cleanMrp = mrp.trim();
+    let parsedMrp: string | null = null;
+    if (cleanMrp !== '') {
+      const m = tryParseMoney(cleanMrp);
+      if (!m || m.lt(0) || m.decimalPlaces() > 2) {
+        setError(LOCATIONS.createItemNeedMrp);
+        return;
+      }
+      parsedMrp = m.toString();
+    }
+    const parsedQty = parseWholeNonNegative(initialQty);
+    if (parsedQty === null) {
+      setError(LOCATIONS.createItemNeedQty);
+      return;
+    }
+    const parsedMin = parseWholeNonNegative(minQty);
+    if (parsedMin === null) {
+      setError(LOCATIONS.createItemNeedMinQty);
+      return;
+    }
+
+    setBusy(true);
+    setError(null);
+    setUploadStatus(null);
+    try {
+      const created = await locations.createItem(
+        shelfId,
+        {
+          name: cleanName,
+          default_selling_price: parsedPrice.toString(),
+          mrp: parsedMrp,
+          initial_quantity: parsedQty,
+          reorder_level: parsedMin,
+          unit_code: unitCode,
+        },
+        attemptKey,
+      );
+
+      let failedImages = 0;
+      if (selectedFiles.length > 0 && online) {
+        for (let i = 0; i < selectedFiles.length; i += 1) {
+          const file = selectedFiles[i]!;
+          setUploadStatus(
+            `Uploading image ${i + 1} of ${selectedFiles.length} (${file.name})…`,
+          );
+          try {
+            await productImages.upload(created.product_id, file);
+          } catch {
+            failedImages += 1;
+          }
+        }
+      }
+      await onCreated(created.name, created.stock_quantity, failedImages);
+    } catch (caught) {
+      if (caught instanceof ApiError) {
+        const fields = (caught.details as { fields?: Record<string, string> })?.fields;
+        const firstField = fields ? Object.values(fields)[0] : undefined;
+        setError(firstField ?? describeError(caught.code).message);
+      } else {
+        setError(ERRORS.unexpected);
+      }
+    } finally {
+      setBusy(false);
+      setUploadStatus(null);
+    }
+  }
+
+  return (
+    <form
+      className="flex flex-col gap-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submit();
+      }}
+    >
+      <p className="text-sm text-slate-700">
+        {LOCATIONS.createItemExplainer} ({shelfLabel})
+      </p>
+
+      <Field
+        label={LOCATIONS.createItemName}
+        value={name}
+        required
+        onChange={(event) => {
+          rotateKey();
+          setName(event.target.value);
+        }}
+      />
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <Field
+          label={LOCATIONS.createItemPrice}
+          inputMode="decimal"
+          value={price}
+          required
+          onChange={(event) => {
+            rotateKey();
+            setPrice(event.target.value);
+          }}
+        />
+        <Field
+          label={LOCATIONS.createItemMrp}
+          hint={LOCATIONS.createItemMrpHint}
+          inputMode="decimal"
+          value={mrp}
+          onChange={(event) => {
+            rotateKey();
+            setMrp(event.target.value);
+          }}
+        />
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <Field
+          label={LOCATIONS.createItemQty}
+          hint={LOCATIONS.createItemQtyHint}
+          inputMode="numeric"
+          value={initialQty}
+          required
+          onChange={(event) => {
+            rotateKey();
+            setInitialQty(event.target.value);
+          }}
+        />
+        <Field
+          label={LOCATIONS.createItemMinQty}
+          hint={LOCATIONS.createItemMinQtyHint}
+          inputMode="numeric"
+          value={minQty}
+          required
+          onChange={(event) => {
+            rotateKey();
+            setMinQty(event.target.value);
+          }}
+        />
+      </div>
+
+      <label className="flex flex-col gap-1 text-sm sm:max-w-[calc(50%-0.375rem)]">
+        <span className="font-medium text-slate-700">{LOCATIONS.createItemUnit}</span>
+        <select
+          value={unitCode}
+          onChange={(event) => {
+            rotateKey();
+            setUnitCode(event.target.value);
+          }}
+          className="min-h-11 rounded border border-slate-300 bg-white px-2"
+        >
+          {units.map((u) => (
+            <option key={u.code} value={u.code}>
+              {u.code} — {u.name}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <div className="flex flex-col gap-1 text-sm">
+        <label className="font-medium text-slate-700">
+          {LOCATIONS.createItemImages}
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            multiple
+            disabled={busy || !online}
+            onChange={(event) => {
+              handleSelectImages(event.target.files);
+              event.target.value = '';
+            }}
+            className="mt-1 block w-full rounded border border-slate-300 bg-white px-2 py-2 text-sm file:mr-3 file:rounded file:border-0 file:bg-slate-100 file:px-3 file:py-1 file:text-sm file:font-medium file:text-[#232852]"
+          />
+        </label>
+        <p className="text-xs text-slate-500">{LOCATIONS.createItemImagesHint}</p>
+        {selectedFiles.length > 0 ? (
+          <ul className="mt-1 flex flex-col gap-1">
+            {selectedFiles.map((file, idx) => (
+              <li
+                key={`${file.name}-${idx}`}
+                className="flex items-center justify-between rounded border border-slate-200 bg-slate-50 px-2 py-1 text-xs"
+              >
+                <span className="truncate">{file.name}</span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  aria-label={`Remove ${file.name}`}
+                  onClick={() =>
+                    setSelectedFiles((prev) => prev.filter((_, i) => i !== idx))
+                  }
+                  className="ml-2 font-medium text-red-700 hover:underline"
+                >
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
+
+      {uploadStatus ? <Panel tone="info">{uploadStatus}</Panel> : null}
+      {error ? <Panel tone="danger">{error}</Panel> : null}
+
+      <div className="flex flex-wrap justify-end gap-2 pt-2">
+        <Button type="button" variant="quiet" disabled={busy} onClick={onBack}>
+          Back to search
+        </Button>
+        <Button type="button" disabled={busy} onClick={onCancel}>
+          {COMMON.cancel}
+        </Button>
+        <Button type="submit" variant="primary" busy={busy} disabled={!online}>
+          {LOCATIONS.createItemSubmit}
+        </Button>
+      </div>
+    </form>
   );
 }

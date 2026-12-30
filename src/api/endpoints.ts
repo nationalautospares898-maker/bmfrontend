@@ -15,6 +15,7 @@ import type {
   CancelResponse,
   CatalogDelta,
   CreditCustomersResponse,
+  CustomerDeleteStatus,
   CustomerUpsertRequest,
   DailySales,
   DeletedProducts,
@@ -60,10 +61,13 @@ import type {
   ProductSearchResult,
   ProductUpdateRequest,
   PurchaseList,
+  PurgeResponse,
   Report,
   ReversalResponse,
   ServerDraft,
   SessionResponse,
+  ShelfCreateItemRequest,
+  ShelfItemCreated,
   MovementReport,
   NewItem,
   NewItemAdded,
@@ -199,6 +203,21 @@ export const catalog = {
       }),
     );
   },
+  /**
+   * Units available for this business (`GET /units`).
+   * Used when creating a brand-new product directly from a shelf.
+   */
+  units(): Promise<
+    Array<{
+      id: string;
+      code: string;
+      name: string;
+      allows_fraction: boolean;
+      decimal_places: number;
+    }>
+  > {
+    return data(api.get('/units'));
+  },
   brands(): Promise<Named[]> {
     return data(api.get<Named[]>('/brands'));
   },
@@ -268,6 +287,25 @@ export const customers = {
     body: CustomerUpsertRequest,
   ): Promise<CustomerUpsertResponse> {
     return data(api.put<CustomerUpsertResponse>(`/customers/${customerId}`, body));
+  },
+  /**
+   * Check whether a customer has linked bills, payments, credit notes or drafts
+   * before offering permanent delete vs. archive.
+   */
+  deleteStatus(customerId: string): Promise<CustomerDeleteStatus> {
+    return data(api.get<CustomerDeleteStatus>(`/customers/${customerId}/delete-status`));
+  },
+  /** Permanently delete a customer with zero linked bills, payments, credit notes or drafts. */
+  remove(customerId: string): Promise<void> {
+    return data(api.delete<void>(`/customers/${customerId}`, { retry: 'never' }));
+  },
+  /** Archive/deactivate a customer so history stays intact and new sales cannot use them. */
+  deactivate(customerId: string): Promise<void> {
+    return data(
+      api.post<void>(`/customers/${customerId}:deactivate`, undefined, {
+        retry: 'never',
+      }),
+    );
   },
   /**
    * Search the directory by name, phone, business name or vehicle.
@@ -501,6 +539,14 @@ export const invoices = {
         { reason },
         { idempotencyKey, retry: 'auto' },
       ),
+    );
+  },
+  purge(invoiceId: string, idempotencyKey: string): Promise<PurgeResponse> {
+    return data(
+      api.post<PurgeResponse>(`/invoices/${invoiceId}:purge`, undefined, {
+        idempotencyKey,
+        retry: 'never',
+      }),
     );
   },
 };
@@ -1243,6 +1289,22 @@ export const locations = {
         { product_id: productId },
         { retry: 'never' },
       ),
+    );
+  },
+  /**
+   * Create a canonical product, record opening stock, and place it on this shelf
+   * in one atomic server transaction.
+   */
+  createItem(
+    locationId: string,
+    body: ShelfCreateItemRequest,
+    idempotencyKey: string,
+  ): Promise<ShelfItemCreated> {
+    return data(
+      api.post<ShelfItemCreated>(`/locations/${locationId}/items:create`, body, {
+        idempotencyKey,
+        retry: 'never',
+      }),
     );
   },
   /** Take a part off this shelf. Its stock and history are untouched. */

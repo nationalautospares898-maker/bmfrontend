@@ -75,6 +75,8 @@ export interface RebuildLine {
 export interface AmendBillProps {
   /** The row the user pressed, so the dialog can open before the detail arrives. */
   summary: InvoiceSummary;
+  /** Optional customer label to make credit-bill cancellation unmistakably clear. */
+  customerName?: string | null | undefined;
   onClose: () => void;
   /** Refresh the day's list; the cancelled row and the day's totals both change. */
   onCancelled: () => void;
@@ -87,7 +89,13 @@ export interface AmendBillProps {
   onRebuild?: ((lines: RebuildLine[]) => Promise<void>) | undefined;
 }
 
-export function AmendBill({ summary, onClose, onCancelled, onRebuild }: AmendBillProps) {
+export function AmendBill({
+  summary,
+  customerName,
+  onClose,
+  onCancelled,
+  onRebuild,
+}: AmendBillProps) {
   const [detail, setDetail] = useState<Invoice | null>(null);
   const [loading, setLoading] = useState(true);
   const [reason, setReason] = useState('');
@@ -123,7 +131,9 @@ export function AmendBill({ summary, onClose, onCancelled, onRebuild }: AmendBil
   // the cash going back, because no refund record exists in the schema at all.
   const paid = tryParseMoney(summary.amount_paid) ?? ZERO;
   const cashRefundUnrecorded = !summary.is_credit && paid.greaterThan(0);
+  const creditHasPayments = summary.is_credit && paid.greaterThan(0);
   const needsAcknowledgement = cashRefundUnrecorded && !acknowledged;
+  const displayCustomer = customerName ?? summary.customer_name;
 
   const reasonLongEnough = reason.trim().length >= 10;
 
@@ -216,6 +226,11 @@ export function AmendBill({ summary, onClose, onCancelled, onRebuild }: AmendBil
         {/* Stated first and plainly. A cashier pressing "Edit Bill" expects to change
             the bill; they need to know immediately that what will happen instead is a
             cancellation and a replacement, and that both will be on the record. */}
+        {displayCustomer ? (
+          <p className="text-sm font-medium text-slate-900">
+            Customer: {displayCustomer} · Bill: {summary.internal_reference}
+          </p>
+        ) : null}
         <Panel tone="warning" title={AMEND.howItWorksTitle}>
           {AMEND.howItWorks}
         </Panel>
@@ -279,6 +294,12 @@ export function AmendBill({ summary, onClose, onCancelled, onRebuild }: AmendBil
               {summary.is_credit ? AMEND.creditNoteNote : AMEND.cashNote}
             </p>
           </section>
+        ) : null}
+
+        {creditHasPayments ? (
+          <Panel tone="warning" title={AMEND.creditPaidTitle}>
+            <p>{AMEND.creditPaidBody(money(summary.amount_paid))}</p>
+          </Panel>
         ) : null}
 
         {cashRefundUnrecorded ? (

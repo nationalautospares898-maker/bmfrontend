@@ -24,6 +24,12 @@ export interface EditFigureProps {
   value: string;
   onSave: SaveFigure;
   disabled?: boolean;
+  /** Input mode; defaults to `decimal` for price/MRP/quantity figures. */
+  inputMode?: 'decimal' | 'text';
+  /** Alignment of the display/edit control; defaults to `right`. */
+  align?: 'right' | 'left';
+  /** Width/style override for the text box (defaults to `w-20`). */
+  inputClassName?: string;
   /** The figure as it reads when nobody is editing it. */
   children: ReactNode;
 }
@@ -36,6 +42,9 @@ export function EditFigure({
   value,
   onSave,
   disabled = false,
+  inputMode = 'decimal',
+  align = 'right',
+  inputClassName = 'w-20',
   children,
 }: EditFigureProps) {
   /** `null` while nobody is editing. */
@@ -77,7 +86,9 @@ export function EditFigure({
 
   if (typed === null) {
     return (
-      <span className="inline-flex items-center justify-end gap-1">
+      <span
+        className={`inline-flex items-center gap-1 ${align === 'left' ? 'justify-start' : 'justify-end'}`}
+      >
         {children}
         <button
           ref={pencil}
@@ -110,14 +121,16 @@ export function EditFigure({
   }
 
   return (
-    <span className="inline-flex flex-col items-end gap-1">
+    <span
+      className={`inline-flex flex-col gap-1 ${align === 'left' ? 'items-start' : 'items-end'}`}
+    >
       <span className="inline-flex items-center gap-1">
         <input
           autoFocus
           aria-label={label}
           aria-invalid={problem ? true : undefined}
           aria-describedby={problem ? errorId : undefined}
-          inputMode="decimal"
+          inputMode={inputMode}
           autoComplete="off"
           readOnly={busy}
           value={typed}
@@ -136,9 +149,9 @@ export function EditFigure({
               close();
             }
           }}
-          className={`h-10 w-20 rounded border px-2 text-right text-base tabular-nums focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#232852] ${
-            problem ? 'border-red-600' : 'border-slate-400'
-          }`}
+          className={`h-10 rounded border px-2 text-base focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#232852] ${inputClassName} ${
+            align === 'left' ? 'text-left' : 'text-right tabular-nums'
+          } ${problem ? 'border-red-600' : 'border-slate-400'}`}
         />
         <button
           type="button"
@@ -164,7 +177,9 @@ export function EditFigure({
         <span
           id={errorId}
           role="alert"
-          className="max-w-52 text-right text-sm font-medium text-red-700"
+          className={`max-w-52 text-sm font-medium text-red-700 ${
+            align === 'left' ? 'text-left' : 'text-right'
+          }`}
         >
           {problem}
         </span>

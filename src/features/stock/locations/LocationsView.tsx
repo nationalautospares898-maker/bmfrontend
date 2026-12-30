@@ -79,10 +79,16 @@ const ROOT: Position = { godamId: null, rackId: null, shelfId: null };
 export interface LocationsViewProps {
   /** `catalog.write`. Without it the tree is readable and every control is absent. */
   canEdit: boolean;
+  /** `inventory.adjust`. Required with `canEdit` to create a stocked item from a shelf. */
+  canAdjustStock?: boolean;
   online: boolean;
 }
 
-export function LocationsView({ canEdit, online }: LocationsViewProps) {
+export function LocationsView({
+  canEdit,
+  canAdjustStock = false,
+  online,
+}: LocationsViewProps) {
   const [rows, setRows] = useState<StorageLocation[] | null>(null);
   const [unplaced, setUnplaced] = useState<PlacedProduct[] | null>(null);
   const [awaiting, setAwaiting] = useState<PlacedProduct[] | null>(null);
@@ -266,6 +272,7 @@ export function LocationsView({ canEdit, online }: LocationsViewProps) {
             shelf.location.sequence_no,
           )}
           canEdit={canEdit}
+          canCreateItem={canEdit && canAdjustStock}
           online={online}
           onMove={
             canEdit

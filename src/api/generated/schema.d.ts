@@ -1106,7 +1106,11 @@ export interface paths {
          */
         put: operations["upsert_customer_api_v1_customers__customer_id__put"];
         post?: never;
-        delete?: never;
+        /**
+         * Delete Customer
+         * @description Permanently delete a customer with no bills, payments, credit notes or drafts.
+         */
+        delete: operations["delete_customer_api_v1_customers__customer_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1144,6 +1148,26 @@ export interface paths {
          * @description Invoices, payments and credit notes with a running balance.
          */
         get: operations["customer_ledger_api_v1_customers__customer_id__ledger_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/customers/{customer_id}/delete-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Customer Delete Status
+         * @description Report whether a customer has zero dependent records and may be deleted.
+         */
+        get: operations["customer_delete_status_api_v1_customers__customer_id__delete_status_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1590,6 +1614,30 @@ export interface paths {
          *     **retains** the internal reference and keeps the record listed.
          */
         post: operations["cancel_invoice_api_v1_invoices__invoice_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invoices/{invoice_id}:purge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Purge Cancelled Invoice
+         * @description Permanently remove a cancelled bill from all application bill views.
+         *
+         *     Physical `DELETE` stays revoked on `invoices` and every FK remains `ON DELETE
+         *     RESTRICT` to protect immutable financial history; this sets `purged_at` instead
+         *     and keeps the internal reference from ever being reused.
+         */
+        post: operations["purge_cancelled_invoice_api_v1_invoices__invoice_id__purge_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2705,6 +2753,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/locations/{location_id}/items:create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Item On Shelf
+         * @description Create a canonical product with initial stock and place it on this shelf.
+         */
+        post: operations["create_item_on_shelf_api_v1_locations__location_id__items_create_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/locations/{location_id}/items/{product_id}": {
         parameters: {
             query?: never;
@@ -3224,6 +3292,28 @@ export interface components {
         CreditNoteAllocationRequest: {
             /** Allocations */
             allocations: components["schemas"]["AllocationIn"][];
+        };
+        /** CustomerDeleteStatusOut */
+        CustomerDeleteStatusOut: {
+            /**
+             * Customer Id
+             * Format: uuid
+             */
+            customer_id: string;
+            /** Is Active */
+            is_active: boolean;
+            /** Can Delete */
+            can_delete: boolean;
+            /** Invoice Count */
+            invoice_count: number;
+            /** Payment Count */
+            payment_count: number;
+            /** Credit Note Count */
+            credit_note_count: number;
+            /** Draft Count */
+            draft_count: number;
+            /** Outstanding */
+            outstanding: string;
         };
         /** CustomerSelectionIn */
         CustomerSelectionIn: {
@@ -5004,6 +5094,21 @@ export interface components {
             /** Line Count */
             line_count: number;
         };
+        /** PurgeOut */
+        PurgeOut: {
+            /**
+             * Invoice Id
+             * Format: uuid
+             */
+            invoice_id: string;
+            /** Status */
+            status: string;
+            /**
+             * Purged At
+             * Format: date-time
+             */
+            purged_at: string;
+        };
         /** ReminderIn */
         ReminderIn: {
             /** Label */
@@ -5242,6 +5347,53 @@ export interface components {
         SettingUpdateRequest: {
             /** Value */
             value: unknown;
+        };
+        /** ShelfCreateItemRequest */
+        ShelfCreateItemRequest: {
+            /** Name */
+            name: string;
+            /** Default Selling Price */
+            default_selling_price: number | string;
+            /** Mrp */
+            mrp?: number | string | null;
+            /** Initial Quantity */
+            initial_quantity: number | string;
+            /** Reorder Level */
+            reorder_level: number | string;
+            /** Unit Code */
+            unit_code?: string | null;
+        };
+        /** ShelfItemCreatedOut */
+        ShelfItemCreatedOut: {
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Name */
+            name: string;
+            /** Sku */
+            sku?: string | null;
+            /** Unit Code */
+            unit_code: string;
+            /** Default Selling Price */
+            default_selling_price: string;
+            /** Mrp */
+            mrp?: string | null;
+            /** Stock Quantity */
+            stock_quantity: string;
+            /** Reorder Level */
+            reorder_level?: string | null;
+            /**
+             * Location Id
+             * Format: uuid
+             */
+            location_id: string;
+            /**
+             * Code
+             * @default
+             */
+            code: string;
         };
         /** SnoozeIn */
         SnoozeIn: {
@@ -7820,6 +7972,39 @@ export interface operations {
             };
         };
     };
+    delete_customer_api_v1_customers__customer_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-device-id"?: string | null;
+                "x-counter-id"?: string | null;
+            };
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     check_duplicates_api_v1_customers_check_duplicates_post: {
         parameters: {
             query?: never;
@@ -7885,6 +8070,41 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    customer_delete_status_api_v1_customers__customer_id__delete_status_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-device-id"?: string | null;
+                "x-counter-id"?: string | null;
+            };
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerDeleteStatusOut"];
                 };
             };
             /** @description Validation Error */
@@ -8777,6 +8997,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CancelOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    purge_cancelled_invoice_api_v1_invoices__invoice_id__purge_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-device-id"?: string | null;
+                "x-counter-id"?: string | null;
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                invoice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurgeOut"];
                 };
             };
             /** @description Validation Error */
@@ -10883,6 +11139,46 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_item_on_shelf_api_v1_locations__location_id__items_create_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+                "x-device-id"?: string | null;
+                "x-counter-id"?: string | null;
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                location_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShelfCreateItemRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShelfItemCreatedOut"];
+                };
             };
             /** @description Validation Error */
             422: {

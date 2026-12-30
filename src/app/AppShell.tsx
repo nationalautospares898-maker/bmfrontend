@@ -611,13 +611,16 @@ export function AppShell() {
                   policy={policy}
                   canRecordPayment={canRecordPayment}
                   canEdit={canEditBill}
+                  canCancel={canCancelSales}
                   online={online}
                   canOverridePrice={canOverridePrice}
                   canOverrideOversell={canOverrideOversell}
                   canCreateProduct={canCreateProduct}
                 />
               ) : null}
-              {screen === 'canceled-bills' && canReadSales ? <CanceledBills /> : null}
+              {screen === 'canceled-bills' && canReadSales ? (
+                <CanceledBills canPurge={canCancelSales} />
+              ) : null}
               {screen === 'orders' ? (
                 <OrdersScreen
                   highlightOrderId={highlightOrderId}
@@ -641,7 +644,11 @@ export function AppShell() {
                   <h2 className="text-xl font-semibold text-[#232852]">
                     {NAV.locations}
                   </h2>
-                  <LocationsView canEdit={canWriteCatalog} online={online} />
+                  <LocationsView
+                    canEdit={canWriteCatalog}
+                    canAdjustStock={canAdjustStock}
+                    online={online}
+                  />
                 </section>
               ) : null}
               {screen === 'customers' && canReadCredit ? (

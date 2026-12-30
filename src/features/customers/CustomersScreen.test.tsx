@@ -32,6 +32,9 @@ const upsert = vi.fn();
 const search = vi.fn();
 const list = vi.fn();
 const recordPayment = vi.fn();
+const deleteStatus = vi.fn();
+const remove = vi.fn();
+const deactivate = vi.fn();
 
 vi.mock('@/api/endpoints', () => ({
   credit: {
@@ -47,6 +50,9 @@ vi.mock('@/api/endpoints', () => ({
     // aggregates on top; it used to read only `/credit/customers`, which cannot
     // contain a customer with no credit invoice.
     list: (...a: unknown[]) => list(...a) as unknown,
+    deleteStatus: (...a: unknown[]) => deleteStatus(...a) as unknown,
+    remove: (...a: unknown[]) => remove(...a) as unknown,
+    deactivate: (...a: unknown[]) => deactivate(...a) as unknown,
   },
 }));
 
@@ -90,7 +96,17 @@ const CREDIT_ROW = {
 const PAGE = { next_cursor: null, has_more: false, limit: 50 };
 
 beforeEach(() => {
-  for (const fn of [creditCustomers, payments, upsert, search, list, recordPayment])
+  for (const fn of [
+    creditCustomers,
+    payments,
+    upsert,
+    search,
+    list,
+    recordPayment,
+    deleteStatus,
+    remove,
+    deactivate,
+  ])
     fn.mockReset();
   list.mockResolvedValue({ items: [directory()], page: PAGE });
   creditCustomers.mockResolvedValue({ items: [CREDIT_ROW] });
@@ -98,6 +114,18 @@ beforeEach(() => {
   upsert.mockResolvedValue({ id: 'c1' });
   search.mockResolvedValue({ items: [], page: PAGE });
   recordPayment.mockResolvedValue({ payment: { id: 'pay-1' } });
+  deleteStatus.mockResolvedValue({
+    customer_id: 'c1',
+    is_active: true,
+    can_delete: true,
+    invoice_count: 0,
+    payment_count: 0,
+    credit_note_count: 0,
+    draft_count: 0,
+    outstanding: '0.00',
+  });
+  remove.mockResolvedValue(undefined);
+  deactivate.mockResolvedValue(undefined);
 });
 
 describe('ADR-022 — the balance is derived, never typed', () => {
@@ -614,6 +642,54 @@ describe('taking a payment (the capability with no caller)', () => {
   });
 });
 
+describe('customer delete and archive', () => {
+  it('deletes permanently only when delete-status allows it', async () => {
+    const user = userEvent.setup();
+    render(<CustomersScreen canEdit />);
+    await screen.findByText('Rakesh Motors');
+
+    await user.click(
+      screen.getByRole('button', { name: 'Delete or archive Rakesh Motors' }),
+    );
+    expect(await screen.findByText(/cannot be undone/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Delete permanently' }));
+
+    await waitFor(() => expect(remove).toHaveBeenCalledWith('c1'));
+    expect(deactivate).not.toHaveBeenCalled();
+    expect(await screen.findByText(/permanently deleted/i)).toBeInTheDocument();
+  });
+
+  it('blocks permanent delete and offers Archive when linked bills or debt exist', async () => {
+    const user = userEvent.setup();
+    deleteStatus.mockResolvedValue({
+      customer_id: 'c1',
+      is_active: true,
+      can_delete: false,
+      invoice_count: 2,
+      payment_count: 1,
+      credit_note_count: 0,
+      draft_count: 0,
+      outstanding: '7400.00',
+    });
+    render(<CustomersScreen canEdit />);
+    await screen.findByText('Rakesh Motors');
+
+    await user.click(
+      screen.getByRole('button', { name: 'Delete or archive Rakesh Motors' }),
+    );
+    expect(await screen.findByText(/Permanent deletion is blocked/i)).toBeInTheDocument();
+    expect(screen.getByText(/Outstanding credit balance/i)).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Delete permanently' }),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Archive customer' }));
+    await waitFor(() => expect(deactivate).toHaveBeenCalledWith('c1'));
+    expect(remove).not.toHaveBeenCalled();
+    expect(await screen.findByText(/was archived/i)).toBeInTheDocument();
+  });
+});
+
 describe('a debt outside the credit endpoint’s page must never read as 0.00', () => {
   /**
    * The defect, reported as a financial display fault: the screen showed `0.00` owed
@@ -739,5 +815,53 @@ describe('a debt outside the credit endpoint’s page must never read as 0.00', 
     expect(
       screen.queryByRole('button', { name: 'Record this payment' }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe('customer delete and archive', () => {
+  it('deletes permanently only when delete-status allows it', async () => {
+    const user = userEvent.setup();
+    render(<CustomersScreen canEdit />);
+    await screen.findByText('Rakesh Motors');
+
+    await user.click(
+      screen.getByRole('button', { name: 'Delete or archive Rakesh Motors' }),
+    );
+    expect(await screen.findByText(/cannot be undone/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Delete permanently' }));
+
+    await waitFor(() => expect(remove).toHaveBeenCalledWith('c1'));
+    expect(deactivate).not.toHaveBeenCalled();
+    expect(await screen.findByText(/permanently deleted/i)).toBeInTheDocument();
+  });
+
+  it('blocks permanent delete and offers Archive when linked bills or debt exist', async () => {
+    const user = userEvent.setup();
+    deleteStatus.mockResolvedValue({
+      customer_id: 'c1',
+      is_active: true,
+      can_delete: false,
+      invoice_count: 2,
+      payment_count: 1,
+      credit_note_count: 0,
+      draft_count: 0,
+      outstanding: '7400.00',
+    });
+    render(<CustomersScreen canEdit />);
+    await screen.findByText('Rakesh Motors');
+
+    await user.click(
+      screen.getByRole('button', { name: 'Delete or archive Rakesh Motors' }),
+    );
+    expect(await screen.findByText(/Permanent deletion is blocked/i)).toBeInTheDocument();
+    expect(screen.getByText(/Outstanding credit balance/i)).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Delete permanently' }),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Archive customer' }));
+    await waitFor(() => expect(deactivate).toHaveBeenCalledWith('c1'));
+    expect(remove).not.toHaveBeenCalled();
+    expect(await screen.findByText(/was archived/i)).toBeInTheDocument();
   });
 });

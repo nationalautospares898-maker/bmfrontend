@@ -21,10 +21,11 @@ import { CanceledBills } from './CanceledBills';
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
   get: vi.fn(),
+  purge: vi.fn(),
 }));
 
 vi.mock('@/api/endpoints', () => ({
-  invoices: { list: mocks.list, get: mocks.get },
+  invoices: { list: mocks.list, get: mocks.get, purge: mocks.purge },
 }));
 
 const ROW: InvoiceSummary = {
@@ -83,6 +84,7 @@ const FULL: Invoice = {
 beforeEach(() => {
   mocks.list.mockReset();
   mocks.get.mockReset();
+  mocks.purge.mockReset();
 });
 
 describe('Canceled Bills', () => {
@@ -124,5 +126,43 @@ describe('Canceled Bills', () => {
     expect(
       await screen.findByRole('heading', { name: 'The bill as it was issued' }),
     ).toBeInTheDocument();
+  });
+
+  it('hides Delete Permanently when canPurge is false', async () => {
+    mocks.list.mockResolvedValue({ items: [ROW], page: {}, as_of: '' });
+    render(<CanceledBills canPurge={false} />);
+    await screen.findByText('C1/2026/0099');
+    expect(
+      screen.queryByRole('button', { name: /Delete.*permanently/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('requires explicit confirmation before permanently deleting a canceled bill', async () => {
+    mocks.list.mockResolvedValue({ items: [ROW], page: {}, as_of: '' });
+    mocks.purge.mockResolvedValue({
+      invoice_id: 'inv-cancelled-1',
+      status: 'purged',
+      purged_at: '2026-12-30T10:00:00Z',
+    });
+    render(<CanceledBills canPurge />);
+    await screen.findByText('C1/2026/0099');
+
+    await userEvent.click(
+      screen.getByRole('button', { name: /Delete bill C1\/2026\/0099 permanently/i }),
+    );
+    expect(screen.getByText(/cannot be undone/i)).toBeInTheDocument();
+    expect(mocks.purge).not.toHaveBeenCalled();
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Yes, delete permanently' }),
+    );
+    await waitFor(() =>
+      expect(mocks.purge).toHaveBeenCalledWith(
+        'inv-cancelled-1',
+        expect.stringMatching(/^[0-9a-f-]{36}$/),
+      ),
+    );
+    expect(await screen.findByText(/permanently removed/i)).toBeInTheDocument();
+    expect(screen.queryByText('C1/2026/0099')).not.toBeInTheDocument();
   });
 });

@@ -1143,3 +1143,108 @@ describe('Delete Bill reverses a sale that should not have happened', () => {
     );
   });
 });
+
+describe('CreditBills Delete Bill action', () => {
+  it('hides Delete Bill when canCancel is false', async () => {
+    const user = userEvent.setup();
+    const creditRow = {
+      id: 'inv-c1',
+      internal_reference: 'C1/2026/0042',
+      issued_at: '2026-10-30T10:00:00Z',
+      status: 'issued',
+      is_credit: true,
+      due_date: '2026-11-30',
+      customer_id: 'c1',
+      customer_name: 'Ramesh Motors',
+      counter: 'C1',
+      total: '1000.00',
+      amount_paid: '400.00',
+      outstanding: '600.00',
+      payment_status: 'partially_paid',
+      cancelled_at: null,
+      cancellation_reason: null,
+    };
+    list.mockResolvedValue({ items: [creditRow] });
+    customers.mockResolvedValue({
+      items: [
+        {
+          customer: { id: 'c1', name: 'Ramesh Motors', primary_phone: null },
+          invoice_count: 1,
+          open_invoice_count: 1,
+          total_invoiced: '1000.00',
+          total_paid: '400.00',
+          outstanding: '600.00',
+          oldest_due_date: '2026-11-30',
+          days_overdue: 0,
+          ageing: { current: '600.00' },
+        },
+      ],
+      summary: { customer_count: 1, outstanding: '600.00' },
+    });
+    render(<CreditBills policy={POLICY} canCancel={false} />);
+    await user.click(await screen.findByRole('button', { name: /Ramesh Motors/ }));
+    await user.click(await screen.findByRole('button', { name: 'C1/2026/0042' }));
+    expect(screen.queryByRole('button', { name: 'Delete Bill' })).not.toBeInTheDocument();
+  });
+
+  it('opens Delete Bill dialog naming customer, warns on partial payment, and cancels', async () => {
+    const user = userEvent.setup();
+    const creditRow = {
+      id: 'inv-c1',
+      internal_reference: 'C1/2026/0042',
+      issued_at: '2026-10-30T10:00:00Z',
+      status: 'issued',
+      is_credit: true,
+      due_date: '2026-11-30',
+      customer_id: 'c1',
+      customer_name: 'Ramesh Motors',
+      counter: 'C1',
+      total: '1000.00',
+      amount_paid: '400.00',
+      outstanding: '600.00',
+      payment_status: 'partially_paid',
+      cancelled_at: null,
+      cancellation_reason: null,
+    };
+    list.mockResolvedValue({ items: [creditRow] });
+    customers.mockResolvedValue({
+      items: [
+        {
+          customer: { id: 'c1', name: 'Ramesh Motors', primary_phone: null },
+          invoice_count: 1,
+          open_invoice_count: 1,
+          total_invoiced: '1000.00',
+          total_paid: '400.00',
+          outstanding: '600.00',
+          oldest_due_date: '2026-11-30',
+          days_overdue: 0,
+          ageing: { current: '600.00' },
+        },
+      ],
+      summary: { customer_count: 1, outstanding: '600.00' },
+    });
+    render(<CreditBills policy={POLICY} canCancel />);
+    await user.click(await screen.findByRole('button', { name: /Ramesh Motors/ }));
+    await user.click(await screen.findByRole('button', { name: 'C1/2026/0042' }));
+    await user.click(await screen.findByRole('button', { name: 'Delete Bill' }));
+
+    expect(
+      await screen.findByText(/Customer: Ramesh Motors · Bill: C1\/2026\/0042/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Recorded payments are kept in history/)).toBeInTheDocument();
+
+    await user.type(
+      screen.getByLabelText(/Why is this bill/),
+      'entered against wrong customer',
+    );
+    await user.click(screen.getByRole('button', { name: 'Just delete it' }));
+
+    await waitFor(() =>
+      expect(cancel).toHaveBeenCalledWith(
+        'inv-c1',
+        'entered against wrong customer',
+        expect.stringMatching(/^[0-9a-f-]{36}$/),
+      ),
+    );
+  });
+});

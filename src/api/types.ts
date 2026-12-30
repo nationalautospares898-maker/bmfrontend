@@ -50,6 +50,7 @@ export type InvoiceItem = Invoice['items'][number];
 export type InvoiceListResponse = Schemas['InvoiceListOut'];
 export type InvoiceSummary = InvoiceListResponse['items'][number];
 export type CancelResponse = Schemas['CancelOut'];
+export type PurgeResponse = Schemas['PurgeOut'];
 
 /**
  * The printed bill's content, decided entirely by the server.
@@ -105,6 +106,7 @@ export type MechanicEnsureResponse = Schemas['MechanicOut'];
 // --- customers ----------------------------------------------------------------
 
 export type CustomerUpsertRequest = Schemas['CustomerUpsertRequest'];
+export type CustomerDeleteStatus = Schemas['CustomerDeleteStatusOut'];
 /**
  * `GET /customers` — the directory, and `GET /customers/search`.
  *
@@ -218,6 +220,8 @@ export type PlacementPathList = Schemas['PlacementPathListOut'];
 export type ProductLocationCode = Schemas['ProductLocationCodeOut'];
 export type ProductLocationGroup = Schemas['ProductLocationGroupOut'];
 export type ProductLocationsList = Schemas['ProductLocationsOut'];
+export type ShelfCreateItemRequest = Schemas['ShelfCreateItemRequest'];
+export type ShelfItemCreated = Schemas['ShelfItemCreatedOut'];
 
 /** `godam` | `rack` | `shelf`, narrowed from the server's open `kind` string. */
 export type LocationKind = 'godam' | 'rack' | 'shelf';

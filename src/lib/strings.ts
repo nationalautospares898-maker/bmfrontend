@@ -423,10 +423,13 @@ export const STOCK = {
   quickIncrease: (name: string) => `Increase stock of ${name} by one`,
   quickDecrease: (name: string) => `Decrease stock of ${name} by one`,
   // --- the pencils (owner request, 2026-12-24) --------------------------------
+  editName: (name: string) => `Change the name of ${name}`,
   editPrice: (name: string) => `Change the price of ${name}`,
   editMrp: (name: string) => `Change the MRP of ${name}`,
   editQuantity: (name: string) => `Change the quantity of ${name}`,
   editSave: 'Save',
+  editNeedName: 'Enter an item name.',
+  editNameSaved: (before: string, after: string) => `Renamed “${before}” to “${after}”`,
   editNeedPrice: 'Enter a price above zero.',
   editNeedMrp: 'Enter a valid MRP (zero or above), or leave blank to clear.',
   editNeedQuantity: 'Enter how many there are now.',
@@ -592,6 +595,7 @@ export const STOCK = {
           stock_sheet: "Owner's sheet",
           manual: 'Manual',
           counter_sale: 'New item on a bill',
+          shelf_create: 'Added from shelf',
         }[sourceType] ?? sourceType),
   /** Said plainly rather than letting a capped list look complete. */
   reportTruncated:
@@ -787,6 +791,31 @@ export const LOCATIONS = {
   addItemSearch: 'Search for an item',
   addItemHint: 'An item can be kept on more than one shelf.',
   addItemEmpty: 'Search for the item you want to put here.',
+  notFoundAddNew: 'Product not found in Stock? Add new item',
+  createItemTitle: 'Add new item to this shelf',
+  createItemExplainer:
+    'Creates the product in Stock with its initial stock and puts it on this shelf.',
+  createItemName: 'Product / item name',
+  createItemPrice: 'Selling price',
+  createItemMrp: 'MRP (optional)',
+  createItemMrpHint: 'Leave blank if unknown — never copied from selling price.',
+  createItemQty: 'Initial stock quantity',
+  createItemQtyHint: 'Actual units being added now (whole number, 0 or above).',
+  createItemMinQty: 'Minimum stock quantity',
+  createItemMinQtyHint: 'Low-stock warning threshold only (whole number, 0 or above).',
+  createItemUnit: 'Unit (optional)',
+  createItemImages: 'Add images (optional)',
+  createItemImagesHint: 'JPEG, PNG or WebP (up to 5 MB each). Uploaded via ImageKit.',
+  createItemSubmit: 'Add item & place on shelf',
+  createItemNeedName: 'Enter a product name.',
+  createItemNeedPrice: 'Enter a selling price above zero.',
+  createItemNeedMrp: 'Enter a valid MRP (zero or above), or leave blank.',
+  createItemNeedQty: 'Enter an initial stock quantity (whole number, 0 or above).',
+  createItemNeedMinQty: 'Enter a minimum stock quantity (whole number, 0 or above).',
+  createItemSuccess: (name: string, quantity: string, shelf: string) =>
+    `${name} was created in Stock (${quantity} in stock) and placed on ${shelf}.`,
+  createItemImageUploadWarning: (name: string, failed: number) =>
+    `${name} was created, but ${failed} image(s) could not be uploaded. You can add them from Images.`,
   placed: (name: string) => `${name} is now kept here.`,
   removeItem: (name: string) => `Take ${name} off this shelf`,
   removeItemTitle: 'Take it off this shelf?',
@@ -983,6 +1012,11 @@ export const AMEND = {
   creditNoteNote:
     'This is a credit bill, so cancelling it also cancels what the customer owes for ' +
     'it. A credit note is recorded against their account.',
+  creditPaidTitle: 'Recorded payments are kept in history',
+  creditPaidBody: (amount: string) =>
+    `This credit bill has ${amount} recorded as paid. Cancelling removes it from active ` +
+    'credit bills and restores stock, while keeping existing payment records intact — ' +
+    'handle any refund separately.',
   cashNote: 'Cancelling puts the stock back and marks this bill cancelled.',
   cashRefundTitle: 'The money is not handled by the system',
   cashRefundBody: (amount: string) =>
@@ -1102,6 +1136,18 @@ export const CANCELED_BILLS = {
   colReason: 'Reason',
   view: 'View',
   hide: 'Hide',
+  deletePermanently: 'Delete Permanently',
+  deletePermanentlyLabel: (ref: string) => `Delete bill ${ref} permanently`,
+  purgeTitle: 'Delete this canceled bill permanently?',
+  purgeWarning:
+    'This action cannot be undone. The bill will be permanently removed from Daily Bills, ' +
+    'Credit Bills, Canceled Bills, and bill details across the application.',
+  purgeAuditNote:
+    'To preserve accounting and audit integrity, the underlying stock reversal, payments, ' +
+    'credit note, revisions, and internal bill reference remain locked in the database and ' +
+    'the bill number is never reused.',
+  purgeConfirm: 'Yes, delete permanently',
+  purgedSuccess: (ref: string) => `Canceled bill ${ref} was permanently removed.`,
 } as const;
 
 // --- Chitti orders (Feature B, 2026-11-10) --------------------------------------
@@ -1303,6 +1349,32 @@ export const CUSTOMERS = {
   emptyNoMatch: 'No customer matches what you typed.',
   view: 'Open',
   edit: 'Edit',
+  delete: 'Delete',
+  deleteLabel: (name: string) => `Delete or archive ${name}`,
+  deleteTitle: (name: string) => `Remove ${name}?`,
+  deleteAllowedBody:
+    'This customer has no bills, payments, credit notes, or drafts. Deleting permanently ' +
+    'removes them and cannot be undone.',
+  deleteBlockedTitle: 'Permanent deletion is blocked',
+  deleteBlockedBody:
+    'This customer has linked records and cannot be permanently deleted without losing ' +
+    'history or balances. You can archive them instead.',
+  deleteOutstandingWarning: (amount: string) =>
+    `Outstanding credit balance: ${amount}. Archiving hides this customer from new billing ` +
+    'while keeping their balance and Credit Bills history visible.',
+  deleteCounts: (
+    invoices: number,
+    payments: number,
+    creditNotes: number,
+    drafts: number,
+  ) =>
+    `Linked records: ${invoices} bill(s), ${payments} payment(s), ` +
+    `${creditNotes} credit note(s), ${drafts} draft(s).`,
+  deleteConfirmPermanent: 'Delete permanently',
+  archiveCustomer: 'Archive customer',
+  archivedSuccess: (name: string) =>
+    `${name} was archived. They cannot be selected for new sales; history stays intact.`,
+  deletedSuccess: (name: string) => `${name} was permanently deleted.`,
   detailTitle: 'Customer',
   name: 'Name',
   phone: 'Phone',

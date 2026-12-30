@@ -19,6 +19,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { catalog, inventory, locations } from '@/api/endpoints';
 import { ApiError, describeError } from '@/api/errors';
+import * as catalogCache from '@/db/catalogCache';
 import type {
   DeletedProducts,
   ProductLocationCode,
@@ -48,13 +49,6 @@ import { NewItemsView } from './NewItemsView';
 import { ProductImagesDialog } from './ProductImagesDialog';
 import { StockCountScreen } from './StockCountScreen';
 import { StockSheet } from './StockSheet';
-
-/** Adjustment reasons, matching the server's closed set (`MovementReason`). */
-const REASONS = [
-  { code: 'adjustment_decrease', label: STOCK.reasonDecrease },
-  { code: 'adjustment_increase', label: STOCK.reasonIncrease },
-  { code: 'scrap', label: STOCK.reasonScrap },
-] as const;
 
 /** How a movement's reason reads to a shopkeeper. */
 const MOVEMENT_LABELS: Record<string, string> = {
@@ -148,7 +142,6 @@ export function StockScreen({
   const [filter, setFilter] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<StockBalance | null>(null);
-  const [adjusting, setAdjusting] = useState<StockBalance | null>(null);
   const [imagesFor, setImagesFor] = useState<StockBalance | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
@@ -426,6 +419,36 @@ export function StockScreen({
       return caught instanceof ApiError
         ? describeError(caught.code).message
         : ERRORS.unexpected;
+    }
+  }
+
+  /** The pencil beside an item name. Updates canonical `products.name` everywhere. */
+  async function saveName(row: StockBalance, typed: string): Promise<string | null> {
+    const trimmed = typed.trim();
+    if (!trimmed) return STOCK.editNeedName;
+    if (trimmed === row.name) return null;
+    try {
+      const saved = await catalog.update(row.product_id, { name: trimmed });
+      setRows(
+        (current) =>
+          current?.map((other) =>
+            other.product_id === row.product_id ? { ...other, name: saved.name } : other,
+          ) ?? current,
+      );
+      if (online) {
+        void catalogCache.refresh().catch(() => {
+          // Offline cache refresh is best-effort; online search reads live data.
+        });
+      }
+      showToast(STOCK.editNameSaved(row.name, saved.name));
+      return null;
+    } catch (caught) {
+      if (caught instanceof ApiError) {
+        const fields = (caught.details as { fields?: Record<string, string> })?.fields;
+        if (fields?.name) return fields.name;
+        return describeError(caught.code).message;
+      }
+      return ERRORS.unexpected;
     }
   }
 
@@ -764,7 +787,20 @@ export function StockScreen({
                         className="border-b border-slate-200 last:border-b-0 hover:bg-slate-50"
                       >
                         <td className="px-2 py-1">
-                          <span className="font-medium">{row.name}</span>
+                          {canEditItems ? (
+                            <EditFigure
+                              label={STOCK.editName(row.name)}
+                              value={row.name}
+                              inputMode="text"
+                              align="left"
+                              inputClassName="w-56"
+                              onSave={(typed) => saveName(row, typed)}
+                            >
+                              <span className="font-medium">{row.name}</span>
+                            </EditFigure>
+                          ) : (
+                            <span className="font-medium">{row.name}</span>
+                          )}
                           {isLow(row) ? (
                             // Words, not just a colour (NFR-FE-UX-007).
                             <span className="ml-2 whitespace-nowrap rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-900">
@@ -934,15 +970,6 @@ export function StockScreen({
                             >
                               {STOCK.viewHistory}
                             </Button>
-                            {canAdjust ? (
-                              <Button
-                                variant="quiet"
-                                className="min-h-10! px-2! text-sm!"
-                                onClick={() => setAdjusting(row)}
-                              >
-                                {STOCK.adjust}
-                              </Button>
-                            ) : null}
                             {canEditItems ? (
                               <Button
                                 variant="danger"
@@ -965,17 +992,6 @@ export function StockScreen({
 
           {selected ? (
             <MovementHistory product={selected} onClose={() => setSelected(null)} />
-          ) : null}
-
-          {adjusting ? (
-            <AdjustDialog
-              product={adjusting}
-              onClose={() => setAdjusting(null)}
-              onDone={() => {
-                setAdjusting(null);
-                void load();
-              }}
-            />
           ) : null}
         </>
       )}
@@ -1249,147 +1265,6 @@ function MovementHistory({
           </tbody>
         </table>
       )}
-    </Dialog>
-  );
-}
-
-// --- adjustment ---------------------------------------------------------------
-
-function AdjustDialog({
-  product,
-  onClose,
-  onDone,
-}: {
-  product: StockBalance;
-  onClose: () => void;
-  onDone: () => void;
-}) {
-  const [reasonCode, setReasonCode] = useState<string>(REASONS[0].code);
-  const [amount, setAmount] = useState('');
-  const [reasonText, setReasonText] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const current = parseMoney(product.quantity);
-  const parsed = amount.trim() === '' ? null : tryParseMoney(amount);
-  const increases = reasonCode === 'adjustment_increase';
-  const resulting =
-    parsed === null ? null : increases ? current.plus(parsed) : current.minus(parsed);
-
-  // Refusals, each with its own message. A disabled button with no explanation is the
-  // thing this avoids.
-  const problem =
-    parsed === null
-      ? null
-      : parsed.lte(0)
-        ? STOCK.amountMustBePositive
-        : reasonText.trim().length < 3
-          ? STOCK.reasonRequired
-          : resulting !== null && resulting.isNegative()
-            ? STOCK.wouldGoNegative
-            : null;
-
-  async function submit(): Promise<void> {
-    if (parsed === null || problem) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await inventory.adjust(
-        {
-          product_id: product.product_id,
-          // The server takes a **signed** delta; the sign comes from the chosen reason,
-          // so the two can never disagree.
-          quantity_delta: increases ? parsed.toString() : parsed.negated().toString(),
-          reason_code: reasonCode,
-          reason_text: reasonText.trim(),
-        },
-        // Persisted-key discipline is not needed here: an adjustment is not a sale and
-        // the server's key requirement already makes a retry safe.
-        uuidv7(),
-      );
-      onDone();
-    } catch (caught) {
-      setError(
-        caught instanceof ApiError
-          ? describeError(caught.code).message
-          : ERRORS.unexpected,
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Dialog
-      open
-      title={`${STOCK.adjustTitle} — ${product.name}`}
-      {...(busy ? {} : { onDismiss: onClose })}
-      actions={
-        <>
-          <Button onClick={onClose} disabled={busy}>
-            {COMMON.cancel}
-          </Button>
-          <Button
-            variant="primary"
-            busy={busy}
-            disabled={parsed === null || problem !== null}
-            onClick={() => void submit()}
-          >
-            {STOCK.recordAdjustment}
-          </Button>
-        </>
-      }
-    >
-      <div className="flex flex-col gap-3">
-        <p className="text-sm">
-          {STOCK.currentQuantity}: <strong>{formatQuantity(current)}</strong>
-        </p>
-
-        <fieldset className="flex flex-col gap-1">
-          <legend className="text-sm font-medium text-slate-700">
-            {STOCK.whatHappened}
-          </legend>
-          {REASONS.map((reason) => (
-            <label key={reason.code} className="flex items-center gap-2 text-sm">
-              <input
-                type="radio"
-                name="reason-code"
-                value={reason.code}
-                checked={reasonCode === reason.code}
-                onChange={() => setReasonCode(reason.code)}
-                className="h-4 w-4"
-              />
-              {reason.label}
-            </label>
-          ))}
-        </fieldset>
-
-        <Field
-          label={STOCK.howMany}
-          value={amount}
-          inputMode="decimal"
-          onChange={(event) => setAmount(event.target.value)}
-          hint={STOCK.howManyHint}
-        />
-
-        <Field
-          label={STOCK.why}
-          value={reasonText}
-          onChange={(event) => setReasonText(event.target.value)}
-          hint={STOCK.whyHint}
-        />
-
-        {resulting !== null && !problem ? (
-          // Shown before committing, because "decrease by 3" and "set to 3" are easy to
-          // confuse and only one of them is on offer.
-          <p className="text-sm">
-            {STOCK.afterThis}: <strong>{formatQuantity(resulting)}</strong>
-          </p>
-        ) : null}
-
-        {problem ? <Panel tone="warning">{problem}</Panel> : null}
-        {error ? <Panel tone="danger">{error}</Panel> : null}
-      </div>
     </Dialog>
   );
 }

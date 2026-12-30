@@ -279,24 +279,30 @@ describe('FR-INV-002 — the ledger is the only writer', () => {
     expect(screen.queryByRole('button', { name: /^Set\b/i })).not.toBeInTheDocument();
   });
 
-  it('hides the adjust control without the permission', async () => {
+  it('removes the Adjust button from Stock -> All items even with permission', async () => {
     render(
       <StockScreen
         initialView="items"
-        canAdjust={false}
-        canAddStock={false}
-        canEditLocations={false}
-        canEditItems={false}
+        canAdjust
+        canAddStock
+        canEditLocations
+        canEditItems
         online
         businessDate={TODAY}
       />,
     );
     await loaded();
     expect(screen.queryByRole('button', { name: 'Adjust' })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'History' }).length).toBeGreaterThan(0);
   });
 
-  it('asks for a difference, not a new total', async () => {
+  it('lets an authorized user rename an item inline via its edit pencil', async () => {
     const user = userEvent.setup();
+    updateProduct.mockResolvedValue({
+      id: 'p1',
+      name: 'Tie Rod End Bolero HD',
+      default_selling_price: '375.0000',
+    });
     render(
       <StockScreen
         initialView="items"
@@ -309,158 +315,21 @@ describe('FR-INV-002 — the ledger is the only writer', () => {
       />,
     );
     await loaded();
-    await user.click(screen.getAllByRole('button', { name: 'Adjust' })[0]!);
-    expect(screen.getByText('The difference, not the new total.')).toBeInTheDocument();
-  });
-
-  it('refuses an adjustment with no reason', async () => {
-    const user = userEvent.setup();
-    render(
-      <StockScreen
-        initialView="items"
-        canAdjust
-        canAddStock
-        canEditLocations
-        canEditItems
-        online
-        businessDate={TODAY}
-      />,
+    await user.click(
+      screen.getByRole('button', { name: 'Change the name of Tie Rod End Bolero' }),
     );
-    await loaded();
-    await user.click(screen.getAllByRole('button', { name: 'Adjust' })[0]!);
-    await user.type(screen.getByLabelText('How many?'), '2');
+    const input = screen.getByRole('textbox', {
+      name: 'Change the name of Tie Rod End Bolero',
+    });
+    await user.clear(input);
+    await user.type(input, 'Tie Rod End Bolero HD{Enter}');
 
-    expect(
-      screen.getByText('Say why. This is kept as a permanent record.'),
-    ).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Record the correction' })).toBeDisabled();
-    expect(adjust).not.toHaveBeenCalled();
-  });
-
-  it('refuses an adjustment that would take stock below zero', async () => {
-    const user = userEvent.setup();
-    render(
-      <StockScreen
-        initialView="items"
-        canAdjust
-        canAddStock
-        canEditLocations
-        canEditItems
-        online
-        businessDate={TODAY}
-      />,
+    await waitFor(() =>
+      expect(updateProduct).toHaveBeenCalledWith('p1', {
+        name: 'Tie Rod End Bolero HD',
+      }),
     );
-    await loaded();
-    await user.click(screen.getAllByRole('button', { name: 'Adjust' })[0]!);
-    // 4 on hand, decreasing by 9.
-    await user.type(screen.getByLabelText('How many?'), '9');
-    await user.type(screen.getByLabelText('Why?'), 'Counted the shelf');
-
-    expect(screen.getByText(/below zero/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Record the correction' })).toBeDisabled();
-  });
-
-  it('shows the resulting balance before committing', async () => {
-    const user = userEvent.setup();
-    render(
-      <StockScreen
-        initialView="items"
-        canAdjust
-        canAddStock
-        canEditLocations
-        canEditItems
-        online
-        businessDate={TODAY}
-      />,
-    );
-    await loaded();
-    await user.click(screen.getAllByRole('button', { name: 'Adjust' })[0]!);
-    await user.type(screen.getByLabelText('How many?'), '1');
-    await user.type(screen.getByLabelText('Why?'), 'One was broken');
-
-    // 4 − 1. Shown because "decrease by 3" and "set to 3" are easy to confuse.
-    //
-    // A regex, because the label and the figure are deliberately separate elements —
-    // the number is in a `<strong>` so it reads as the answer, which means no single
-    // element holds the whole sentence.
-    expect(screen.getByText(/In stock after this/)).toBeInTheDocument();
-    expect(screen.getByText('3')).toBeInTheDocument();
-  });
-
-  it('sends a negative delta for a decrease, taking the sign from the reason', async () => {
-    const user = userEvent.setup();
-    render(
-      <StockScreen
-        initialView="items"
-        canAdjust
-        canAddStock
-        canEditLocations
-        canEditItems
-        online
-        businessDate={TODAY}
-      />,
-    );
-    await loaded();
-    await user.click(screen.getAllByRole('button', { name: 'Adjust' })[0]!);
-    await user.type(screen.getByLabelText('How many?'), '2');
-    await user.type(screen.getByLabelText('Why?'), 'Two missing from the box');
-    await user.click(screen.getByRole('button', { name: 'Record the correction' }));
-
-    await waitFor(() => expect(adjust).toHaveBeenCalled());
-    const [body] = adjust.mock.calls[0] as [Record<string, string>, string];
-    expect(body.quantity_delta).toBe('-2');
-    expect(body.reason_code).toBe('adjustment_decrease');
-    expect(body.reason_text).toBe('Two missing from the box');
-  });
-
-  it('sends a positive delta when the reason is an increase', async () => {
-    const user = userEvent.setup();
-    render(
-      <StockScreen
-        initialView="items"
-        canAdjust
-        canAddStock
-        canEditLocations
-        canEditItems
-        online
-        businessDate={TODAY}
-      />,
-    );
-    await loaded();
-    await user.click(screen.getAllByRole('button', { name: 'Adjust' })[0]!);
-    await user.click(screen.getByLabelText('There is more than the system says'));
-    await user.type(screen.getByLabelText('How many?'), '5');
-    await user.type(screen.getByLabelText('Why?'), 'Found a box behind the counter');
-    await user.click(screen.getByRole('button', { name: 'Record the correction' }));
-
-    await waitFor(() => expect(adjust).toHaveBeenCalled());
-    const [body] = adjust.mock.calls[0] as [Record<string, string>, string];
-    expect(body.quantity_delta).toBe('5');
-    expect(body.reason_code).toBe('adjustment_increase');
-  });
-
-  it('sends an idempotency key, so a retried adjustment cannot apply twice', async () => {
-    const user = userEvent.setup();
-    render(
-      <StockScreen
-        initialView="items"
-        canAdjust
-        canAddStock
-        canEditLocations
-        canEditItems
-        online
-        businessDate={TODAY}
-      />,
-    );
-    await loaded();
-    await user.click(screen.getAllByRole('button', { name: 'Adjust' })[0]!);
-    await user.type(screen.getByLabelText('How many?'), '1');
-    await user.type(screen.getByLabelText('Why?'), 'Broken in transit');
-    await user.click(screen.getByRole('button', { name: 'Record the correction' }));
-
-    await waitFor(() => expect(adjust).toHaveBeenCalled());
-    const [, key] = adjust.mock.calls[0] as [unknown, string];
-    expect(key).toMatch(/^[0-9a-f-]{36}$/);
+    expect(await screen.findAllByText('Tie Rod End Bolero HD')).not.toHaveLength(0);
   });
 });
 
@@ -653,7 +522,7 @@ describe('the stock movement report, alongside what was already here', () => {
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument();
     expect(await stockList()).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'History' }).length).toBeGreaterThan(0);
-    expect(screen.getAllByRole('button', { name: 'Adjust' }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: 'Adjust' })).not.toBeInTheDocument();
   });
 
   it('closes again, leaving the screen as it was', async () => {

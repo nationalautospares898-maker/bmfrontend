@@ -60,9 +60,11 @@ export interface ProductSearchProps {
   onPick: (hit: SearchHit) => void;
   /** Focused by the parent after each add, so the next item can be typed immediately. */
   inputRef?: React.RefObject<HTMLInputElement | null>;
+  /** Optional footer rendered under search results (e.g. "Add new item" from a shelf). */
+  footer?: (state: { query: string; busy: boolean; hasHits: boolean }) => React.ReactNode;
 }
 
-export function ProductSearch({ online, onPick, inputRef }: ProductSearchProps) {
+export function ProductSearch({ online, onPick, inputRef, footer }: ProductSearchProps) {
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [highlighted, setHighlighted] = useState(0);
@@ -232,6 +234,8 @@ export function ProductSearch({ online, onPick, inputRef }: ProductSearchProps) 
           ))}
         </ul>
       ) : null}
+
+      {footer ? footer({ query: query.trim(), busy, hasHits: hits.length > 0 }) : null}
     </div>
   );
 }
