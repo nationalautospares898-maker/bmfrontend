@@ -521,7 +521,7 @@ describe('Credit Bills', () => {
   beforeEach(() => {
     customers.mockResolvedValue({
       items: CREDIT_CUSTOMERS,
-      summary: { customer_count: 2, outstanding: '2500' },
+      summary: { customers_with_balance: 2, overall_outstanding: '2500' },
     });
   });
 
@@ -570,7 +570,7 @@ describe('Credit Bills', () => {
   it('falls back to the row count when the server sends no customer_count', async () => {
     customers.mockResolvedValue({
       items: CREDIT_CUSTOMERS,
-      summary: { outstanding: '2500' },
+      summary: { overall_outstanding: '2500' },
     });
     render(<CreditBills policy={POLICY} />);
     await screen.findByText('Ramesh Motors');
@@ -1179,7 +1179,7 @@ describe('CreditBills Delete Bill action', () => {
           ageing: { current: '600.00' },
         },
       ],
-      summary: { customer_count: 1, outstanding: '600.00' },
+      summary: { customers_with_balance: 1, overall_outstanding: '600.00' },
     });
     render(<CreditBills policy={POLICY} canCancel={false} />);
     await user.click(await screen.findByRole('button', { name: /Ramesh Motors/ }));
@@ -1187,7 +1187,7 @@ describe('CreditBills Delete Bill action', () => {
     expect(screen.queryByRole('button', { name: 'Delete Bill' })).not.toBeInTheDocument();
   });
 
-  it('opens Delete Bill dialog naming customer, warns on partial payment, and cancels', async () => {
+  it('cancels immediately on click with no popup or reason modal', async () => {
     const user = userEvent.setup();
     const creditRow = {
       id: 'inv-c1',
@@ -1221,30 +1221,118 @@ describe('CreditBills Delete Bill action', () => {
           ageing: { current: '600.00' },
         },
       ],
-      summary: { customer_count: 1, outstanding: '600.00' },
+      summary: { customers_with_balance: 1, overall_outstanding: '600.00' },
     });
     render(<CreditBills policy={POLICY} canCancel />);
     await user.click(await screen.findByRole('button', { name: /Ramesh Motors/ }));
     await user.click(await screen.findByRole('button', { name: 'C1/2026/0042' }));
     await user.click(await screen.findByRole('button', { name: 'Delete Bill' }));
 
-    expect(
-      await screen.findByText(/Customer: Ramesh Motors · Bill: C1\/2026\/0042/),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/Recorded payments are kept in history/)).toBeInTheDocument();
-
-    await user.type(
-      screen.getByLabelText(/Why is this bill/),
-      'entered against wrong customer',
-    );
-    await user.click(screen.getByRole('button', { name: 'Just delete it' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Why is this bill/)).not.toBeInTheDocument();
 
     await waitFor(() =>
       expect(cancel).toHaveBeenCalledWith(
         'inv-c1',
-        'entered against wrong customer',
+        'Owner cancelled bill from Credit Bills',
         expect.stringMatching(/^[0-9a-f-]{36}$/),
       ),
     );
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('prevents duplicate requests on rapid double-click and surfaces errors inline', async () => {
+    const user = userEvent.setup();
+    let rejectCancel: ((err: Error) => void) | null = null;
+    cancel.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectCancel = reject;
+        }),
+    );
+    const creditRow = {
+      id: 'inv-c2',
+      internal_reference: 'C1/2026/0043',
+      issued_at: '2026-10-30T10:00:00Z',
+      status: 'issued',
+      is_credit: true,
+      due_date: '2026-11-30',
+      customer_id: 'c1',
+      customer_name: 'Ramesh Motors',
+      counter: 'C1',
+      total: '500.00',
+      amount_paid: '0.00',
+      outstanding: '500.00',
+      payment_status: 'unpaid',
+      cancelled_at: null,
+      cancellation_reason: null,
+    };
+    list.mockResolvedValue({ items: [creditRow] });
+    customers.mockResolvedValue({
+      items: [
+        {
+          customer: { id: 'c1', name: 'Ramesh Motors', primary_phone: null },
+          invoice_count: 1,
+          open_invoice_count: 1,
+          total_invoiced: '500.00',
+          total_paid: '0.00',
+          outstanding: '500.00',
+          oldest_due_date: '2026-11-30',
+          days_overdue: 0,
+          ageing: { current: '500.00' },
+        },
+      ],
+      summary: { customers_with_balance: 1, overall_outstanding: '500.00' },
+    });
+    render(<CreditBills policy={POLICY} canCancel />);
+    await user.click(await screen.findByRole('button', { name: /Ramesh Motors/ }));
+    await user.click(await screen.findByRole('button', { name: 'C1/2026/0043' }));
+    const btn = await screen.findByRole('button', { name: 'Delete Bill' });
+    await user.dblClick(btn);
+
+    expect(cancel).toHaveBeenCalledTimes(1);
+    rejectCancel!(new Error('boom'));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('renders server summary keys customers_with_balance and overall_outstanding accurately', async () => {
+    customers.mockResolvedValue({
+      items: [
+        {
+          customer: { id: 'c1', name: 'Ramesh Motors', primary_phone: null },
+          invoice_count: 1,
+          open_invoice_count: 1,
+          total_invoiced: '87310.00',
+          total_paid: '0.00',
+          outstanding: '87310.00',
+          oldest_due_date: '2026-11-30',
+          days_overdue: 0,
+          ageing: { current: '87310.00' },
+        },
+        {
+          customer: { id: 'c2', name: 'Settled Shop', primary_phone: null },
+          invoice_count: 1,
+          open_invoice_count: 0,
+          total_invoiced: '1000.00',
+          total_paid: '1000.00',
+          outstanding: '0.00',
+          oldest_due_date: null,
+          days_overdue: 0,
+          ageing: { current: '0.00' },
+        },
+      ],
+      summary: {
+        customers_with_balance: 5,
+        overall_outstanding: '87310.00',
+        overall_overdue: '0.00',
+      },
+    });
+    render(<CreditBills policy={POLICY} canCancel />);
+    expect(await screen.findByText('Ramesh Motors')).toBeInTheDocument();
+    const dtCount = screen.getByText('Customers owing');
+    const dtTotal = screen.getByText('Total outstanding');
+    expect(dtCount.nextElementSibling).toHaveTextContent('5');
+    expect(dtTotal.nextElementSibling).toHaveTextContent('87310');
   });
 });

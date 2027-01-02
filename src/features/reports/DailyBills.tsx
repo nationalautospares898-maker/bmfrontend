@@ -25,6 +25,7 @@ import type {
 import { asText, humanizeKey } from '@/lib/format';
 import { formatForScreen, parseMoney } from '@/lib/money';
 import { getBusinessToday } from '@/api/session';
+import { uuidv7 } from '@/lib/ids';
 import { AMEND, COMMON, CREDIT_BILLS, EDIT_BILL } from '@/lib/strings';
 import { Busy, Button, Panel } from '@/components/primitives';
 import { PrintRoot } from '@/features/print/PrintRoot';
@@ -434,12 +435,10 @@ export function CreditBills({
   );
   /** The bill open in the in-place editor, reached from inside the folder (F10). */
   const [editing, setEditing] = useState<InvoiceSummary | null>(null);
-  /** The credit bill whose cancellation dialog is open. */
-  const [cancelling, setCancelling] = useState<{
-    invoice: InvoiceSummary;
-    customerId: string;
-    customerName: string;
-  } | null>(null);
+  /** In-flight instant cancellation guard (prevents double-click duplicate requests). */
+  const cancellingIds = useRef<Set<string>>(new Set());
+  const cancelKeys = useRef<Map<string, string>>(new Map());
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
   /** Bumped after a payment, so the row, the folder totals and the history all refetch. */
   const [paymentsToken, setPaymentsToken] = useState(0);
   /** The bill being reprinted, and its payload. */
@@ -560,6 +559,41 @@ export function CreditBills({
     setPrinting({ payload, invoiceId });
   }
 
+  /**
+   * Immediately cancel a credit bill on one click — no popup, no reason modal.
+   * Uses a stable per-invoice idempotency key and synchronous ref guard so a rapid
+   * double-click or retry can never cancel the same bill twice.
+   */
+  async function deleteCreditBill(
+    invoice: InvoiceSummary,
+    customerId: string,
+  ): Promise<void> {
+    if (cancellingIds.current.has(invoice.id)) return;
+    cancellingIds.current.add(invoice.id);
+    setCancellingId(invoice.id);
+    setError(null);
+    const key = cancelKeys.current.get(invoice.id) ?? uuidv7();
+    cancelKeys.current.set(invoice.id, key);
+    try {
+      await invoices.cancel(invoice.id, CREDIT_BILLS.defaultCancelReason, key);
+      cancelKeys.current.delete(invoice.id);
+      if (openInvoiceRef.current === invoice.id) {
+        openInvoiceRef.current = null;
+        setOpenInvoice(null);
+        setPanel(null);
+      }
+      setPaymentsToken((token) => token + 1);
+      await refreshCustomerInvoices(customerId);
+    } catch (caught) {
+      setError(
+        caught instanceof ApiError ? describeError(caught.code).message : COMMON.retry,
+      );
+    } finally {
+      cancellingIds.current.delete(invoice.id);
+      setCancellingId((current) => (current === invoice.id ? null : current));
+    }
+  }
+
   /** Refetch everything a payment changes: the folder aggregates and this bill's row. */
   function afterPayment(customerId: string): void {
     setPaymentsToken((token) => token + 1);
@@ -640,9 +674,9 @@ export function CreditBills({
       {overall ? (
         <dl className="grid grid-cols-2 gap-x-6 gap-y-1 rounded border border-slate-300 p-4 text-sm sm:grid-cols-4">
           <dt className="text-slate-500">Customers owing</dt>
-          <dd>{asText(overall.customer_count ?? customers.length)}</dd>
+          <dd>{asText(overall.customers_with_balance ?? customers.length)}</dd>
           <dt className="text-slate-500">Total outstanding</dt>
-          <dd>{money(asText(overall.outstanding ?? '0'))}</dd>
+          <dd>{money(asText(overall.overall_outstanding ?? '0'))}</dd>
         </dl>
       ) : null}
 
@@ -827,12 +861,10 @@ export function CreditBills({
                                   {canCancel && invoice.status !== 'cancelled' ? (
                                     <Button
                                       variant="danger"
+                                      busy={cancellingId === invoice.id}
+                                      disabled={cancellingId !== null}
                                       onClick={() =>
-                                        setCancelling({
-                                          invoice,
-                                          customerId: entry.customer.id,
-                                          customerName: entry.customer.name,
-                                        })
+                                        void deleteCreditBill(invoice, entry.customer.id)
                                       }
                                     >
                                       {AMEND.action}
@@ -894,21 +926,6 @@ export function CreditBills({
           </li>
         ))}
       </ul>
-
-      {cancelling ? (
-        <AmendBill
-          summary={cancelling.invoice}
-          customerName={cancelling.customerName}
-          onClose={() => setCancelling(null)}
-          onCancelled={() => {
-            openInvoiceRef.current = null;
-            setOpenInvoice(null);
-            setPanel(null);
-            setPaymentsToken((token) => token + 1);
-            void refreshCustomerInvoices(cancelling.customerId);
-          }}
-        />
-      ) : null}
 
       {/* The same print root Daily Bills uses, so one bill has one printed form
           wherever it is reached from. A reprint creates nothing (FR-PRINT-004). */}

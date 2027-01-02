@@ -402,14 +402,17 @@ test('end-to-end verification of all 6 new workflows against real backend', asyn
   await page.getByRole('button', { name: 'Credit Bills', exact: true }).click();
   await page.getByRole('button', { name: new RegExp(creditCustName) }).click();
   await page.getByRole('button', { name: creditInvoice.internal_reference }).click();
-  await page.getByRole('button', { name: 'Delete Bill' }).click();
-  await expect(page.getByText(/Recorded payments are kept in history/)).toBeVisible();
-  await page.getByLabel(/Why is this bill/).fill('credit sale entered for e2e cancel');
-  await page.getByRole('button', { name: 'Just delete it' }).click();
-  await page.getByRole('button', { name: 'Close' }).click();
+  const [cancelCreditResp] = await Promise.all([
+    page.waitForResponse((r) => r.url().includes(`/${creditInvoice.id}:cancel`)),
+    page.getByRole('button', { name: 'Delete Bill' }).click(),
+  ]);
+  expect(cancelCreditResp.ok()).toBeTruthy();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByText(creditInvoice.internal_reference)).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Canceled Bills', exact: true }).click();
   await expect(page.getByText(creditInvoice.internal_reference)).toBeVisible();
+  await expect(page.getByText('Owner cancelled bill from Credit Bills')).toBeVisible();
 
   // Unused customer can be deleted permanently; linked customer can only be archived.
   const unusedName = `Unused Cust ${RUN}`;

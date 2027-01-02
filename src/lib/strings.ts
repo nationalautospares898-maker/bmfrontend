@@ -1053,6 +1053,7 @@ export const CREDIT_BILLS = {
   // --- the per-invoice actions (owner request, 2026-11-07) ---------------------
   viewFullBill: 'View Full Bill',
   hideFullBill: 'Hide Full Bill',
+  defaultCancelReason: 'Owner cancelled bill from Credit Bills',
   receivePayment: 'Receive Payment',
   paymentHistory: 'Payment History',
   reprint: 'Reprint',
